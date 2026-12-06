@@ -1,0 +1,6 @@
+{
+  "name": "MUHAMKA Tryout TKA SD 2026/2027",
+  "description": "Aplikasi Computer-Based Test (CBT) Tryout TKA SD SMP Muhammadiyah Kembaran untuk sesi Matematika dan Bahasa Indonesia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

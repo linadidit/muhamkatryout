@@ -12,7 +12,7 @@ import {
   Send,
   Trash2,
 } from 'lucide-react';
-import { apiRequest } from '../api.ts';
+import { cbtService } from '../services/cbtService.ts';
 import type { ExamQuestion, ExamStateResponse, Participant, SubjectId } from '../types.ts';
 
 interface ExamWorkspaceProps {
@@ -88,10 +88,7 @@ export function ExamWorkspace({
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await apiRequest<ExamStateResponse>(
-        `/api/exam/current?subject=${encodeURIComponent(subject)}`,
-        { token }
-      );
+      const data = await cbtService.getExamCurrent(token, subject);
       if (data.session.submittedAt !== null) {
         onSubmitted(subject);
         return;
@@ -117,32 +114,19 @@ export function ExamWorkspace({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      // Flush any queued pending answers & flags before submitting
       const entries = Object.entries(pendingQueue);
       for (const [questionId, answer] of entries) {
-        await apiRequest('/api/exam/answer', {
-          method: 'PUT',
-          token,
-          body: { subject, questionId, answer },
-        });
+        await cbtService.saveAnswer(token, subject, questionId, answer);
       }
       setPendingQueue({});
 
       const flagEntries = Object.entries(pendingFlagQueue);
       for (const [questionId, isFlagged] of flagEntries) {
-        await apiRequest('/api/exam/flag', {
-          method: 'PUT',
-          token,
-          body: { subject, questionId, flagged: isFlagged },
-        });
+        await cbtService.saveFlag(token, subject, questionId, isFlagged);
       }
       setPendingFlagQueue({});
 
-      await apiRequest('/api/exam/submit', {
-        method: 'POST',
-        token,
-        body: { subject },
-      });
+      await cbtService.submitExam(token, subject);
       onSubmitted(subject);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Gagal mengumpulkan jawaban.');
@@ -181,11 +165,7 @@ export function ExamWorkspace({
 
     for (const [questionId, answer] of entries) {
       try {
-        await apiRequest('/api/exam/answer', {
-          method: 'PUT',
-          token,
-          body: { subject, questionId, answer },
-        });
+        await cbtService.saveAnswer(token, subject, questionId, answer);
       } catch {
         stillPending[questionId] = answer;
         hadError = true;
@@ -194,11 +174,7 @@ export function ExamWorkspace({
 
     for (const [questionId, isFlagged] of flagEntries) {
       try {
-        await apiRequest('/api/exam/flag', {
-          method: 'PUT',
-          token,
-          body: { subject, questionId, flagged: isFlagged },
-        });
+        await cbtService.saveFlag(token, subject, questionId, isFlagged);
       } catch {
         stillPendingFlags[questionId] = isFlagged;
         hadError = true;
@@ -231,11 +207,7 @@ export function ExamWorkspace({
 
     setSyncState('saving');
     try {
-      await apiRequest('/api/exam/answer', {
-        method: 'PUT',
-        token,
-        body: { subject, questionId, answer: nextAnswer },
-      });
+      await cbtService.saveAnswer(token, subject, questionId, nextAnswer);
       setPendingQueue((prev) => {
         if (!(questionId in prev)) return prev;
         const copy = { ...prev };
@@ -259,11 +231,7 @@ export function ExamWorkspace({
     });
     setSyncState('saving');
     try {
-      await apiRequest('/api/exam/flag', {
-        method: 'PUT',
-        token,
-        body: { subject, questionId, flagged: nextFlagged },
-      });
+      await cbtService.saveFlag(token, subject, questionId, nextFlagged);
       setPendingFlagQueue((prev) => {
         if (!(questionId in prev)) return prev;
         const copy = { ...prev };

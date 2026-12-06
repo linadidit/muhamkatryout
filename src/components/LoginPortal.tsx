@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowRight, BookOpen, CheckSquare, Clock, ShieldCheck } from 'lucide-react';
-import { apiRequest } from '../api.ts';
+import { cbtService } from '../services/cbtService.ts';
 import type { Participant } from '../types.ts';
 
 interface LoginPortalProps {
@@ -20,10 +20,7 @@ export function LoginPortal({ onLoginSuccess, onOpenAdmin }: LoginPortalProps) {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ token: string; participant: Participant }>('/api/login', {
-        method: 'POST',
-        body: { participantNo, accessCode },
-      });
+      const res = await cbtService.loginParticipant(participantNo, accessCode);
       onLoginSuccess(res.token, res.participant);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');

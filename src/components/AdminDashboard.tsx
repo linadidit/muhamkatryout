@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   Plus,
@@ -11,7 +13,8 @@ import {
   Search,
   Unlock,
 } from 'lucide-react';
-import { apiRequest } from '../api.ts';
+import { ApiError } from '../api.ts';
+import { cbtService } from '../services/cbtService.ts';
 import type {
   AdminDashboardData,
   AdminParticipantRow,
@@ -19,12 +22,6 @@ import type {
   AdminSubjectProgress,
   SubjectId,
 } from '../types.ts';
-
-interface AdminDashboardProps {
-  adminToken: string | null;
-  onAuthenticated: (token: string) => void;
-  onClearToken: () => void;
-}
 
 type AdminTab = 'participants' | 'questions' | 'settings';
 type StatusFilter = 'all' | 'in_progress' | 'submitted' | 'not_started';
@@ -59,22 +56,32 @@ function renderSubjectCell(progress: AdminSubjectProgress) {
   return <span className="text-xs text-slate-400">Belum mulai</span>;
 }
 
+interface AdminDashboardProps {
+  adminToken: string | null;
+  isDefaultPassword: boolean;
+  onAuthenticated: (token: string, isDefaultPassword: boolean) => void;
+  onPasswordChanged: () => void;
+  onClearToken: () => void;
+}
+
 export function AdminDashboard({
   adminToken,
+  isDefaultPassword,
   onAuthenticated,
+  onPasswordChanged,
   onClearToken,
 }: AdminDashboardProps) {
-  const [authStatusLoading, setAuthStatusLoading] = useState(true);
-  const [authMode, setAuthMode] = useState<'env' | 'claimed' | 'unclaimed'>('claimed');
-  const [tokenInput, setTokenInput] = useState('');
-  const [tokenConfirmInput, setTokenConfirmInput] = useState('');
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [authSubmitting, setAuthSubmitting] = useState(false);
-
   const [tab, setTab] = useState<AdminTab>('participants');
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+
+  // Admin login state
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
+  const [serverDefaultStatus, setServerDefaultStatus] = useState<boolean>(isDefaultPassword);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -103,44 +110,70 @@ export function AdminDashboard({
   const [durationMinutesInput, setDurationMinutesInput] = useState('90');
   const [settingsSavedMsg, setSettingsSavedMsg] = useState<string | null>(null);
 
-  const checkAuthStatus = useCallback(async () => {
-    setAuthStatusLoading(true);
-    try {
-      const res = await apiRequest<{ configured: boolean; mode: 'env' | 'claimed' | 'unclaimed' }>(
-        '/api/admin/auth-status'
-      );
-      setAuthMode(res.mode);
-    } catch {
-      setAuthMode('claimed');
-    } finally {
-      setAuthStatusLoading(false);
-    }
-  }, []);
+  // Change password setting state
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [showPwdFields, setShowPwdFields] = useState(false);
+  const [pwdError, setPwdError] = useState<string | null>(null);
+  const [pwdSuccess, setPwdSuccess] = useState<string | null>(null);
+  const [savingPwd, setSavingPwd] = useState(false);
 
   useEffect(() => {
-    checkAuthStatus();
-  }, [checkAuthStatus]);
+    setServerDefaultStatus(isDefaultPassword);
+  }, [isDefaultPassword]);
+
+  useEffect(() => {
+    if (!adminToken) {
+      cbtService
+        .getAdminStatus()
+        .then((res) => setServerDefaultStatus(res.isDefaultPassword))
+        .catch(() => {
+          // ignore status fetch error
+        });
+    }
+  }, [adminToken]);
+
+  const handleAdminApiError = useCallback(
+    (err: unknown, fallbackMessage: string) => {
+      if (err instanceof ApiError && err.status === 401) {
+        onClearToken();
+        return;
+      }
+      setDataError(err instanceof Error ? err.message : fallbackMessage);
+    },
+    [onClearToken]
+  );
+
+  const handleAdminLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setLoggingIn(true);
+    try {
+      const res = await cbtService.loginAdmin(loginPassword);
+      setLoginPassword('');
+      onAuthenticated(res.token, res.isDefaultPassword);
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Gagal masuk ke portal admin.');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
 
   const fetchDashboard = useCallback(async () => {
     if (!adminToken) return;
     setLoadingData(true);
     setDataError(null);
     try {
-      const res = await apiRequest<AdminDashboardData>('/api/admin/participants', {
-        token: adminToken,
-      });
+      const res = await cbtService.getAdminDashboard(adminToken);
       setData(res);
       setDurationMinutesInput(String(Math.round(res.settings.examDurationSeconds / 60)));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal memuat data admin.';
-      setDataError(msg);
-      if (msg.toLowerCase().includes('token')) {
-        onClearToken();
-      }
+      handleAdminApiError(err, 'Gagal memuat data admin.');
     } finally {
       setLoadingData(false);
     }
-  }, [adminToken, onClearToken]);
+  }, [adminToken, handleAdminApiError]);
 
   useEffect(() => {
     if (adminToken) {
@@ -152,17 +185,18 @@ export function AdminDashboard({
     if (!adminToken) return;
     setLoadingQuestions(true);
     try {
-      const res = await apiRequest<{ questions: AdminQuestionItem[] }>(
-        `/api/admin/questions?subject=${encodeURIComponent(questionSubject)}`,
-        { token: adminToken }
-      );
-      setQuestions(res.questions);
-    } catch {
+      const items = await cbtService.getAdminQuestions(adminToken, questionSubject);
+      setQuestions(items);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onClearToken();
+        return;
+      }
       setQuestions([]);
     } finally {
       setLoadingQuestions(false);
     }
-  }, [adminToken, questionSubject]);
+  }, [adminToken, questionSubject, onClearToken]);
 
   useEffect(() => {
     if (adminToken && tab === 'questions') {
@@ -170,60 +204,13 @@ export function AdminDashboard({
     }
   }, [adminToken, tab, fetchQuestions]);
 
-  const handleClaimAdmin = async (e: FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    if (tokenInput.trim().length < 8) {
-      setAuthError('Token admin minimal 8 karakter.');
-      return;
-    }
-    if (tokenInput !== tokenConfirmInput) {
-      setAuthError('Konfirmasi token admin tidak cocok.');
-      return;
-    }
-    setAuthSubmitting(true);
-    try {
-      await apiRequest('/api/admin/claim', {
-        method: 'POST',
-        body: { token: tokenInput.trim() },
-      });
-      setAuthMode('claimed');
-      onAuthenticated(tokenInput.trim());
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Gagal membuat token admin.');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleVerifyAdmin = async (e: FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthSubmitting(true);
-    try {
-      await apiRequest('/api/admin/verify', {
-        method: 'POST',
-        body: { token: tokenInput.trim() },
-      });
-      onAuthenticated(tokenInput.trim());
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Token admin tidak sesuai.');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
   const handleToggleRelease = async (subject: SubjectId, released: boolean) => {
     if (!adminToken) return;
     try {
-      await apiRequest('/api/admin/release', {
-        method: 'POST',
-        token: adminToken,
-        body: { subject, released },
-      });
+      await cbtService.setRelease(adminToken, subject, released);
       await fetchDashboard();
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Gagal mengubah status rilis.');
+      handleAdminApiError(err, 'Gagal mengubah status rilis.');
     }
   };
 
@@ -232,38 +219,59 @@ export function AdminDashboard({
     if (!adminToken) return;
     setSettingsSavedMsg(null);
     try {
-      await apiRequest('/api/admin/settings', {
-        method: 'POST',
-        token: adminToken,
-        body: { durationMinutes: Number(durationMinutesInput) },
-      });
+      await cbtService.setDurationMinutes(adminToken, Number(durationMinutesInput));
       setSettingsSavedMsg('Durasi ujian berhasil diperbarui.');
       await fetchDashboard();
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
+      handleAdminApiError(err, 'Gagal menyimpan pengaturan.');
+    }
+  };
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!adminToken) return;
+    setPwdError(null);
+    setPwdSuccess(null);
+
+    if (!currentPwd) {
+      setPwdError('Password saat ini wajib diisi.');
+      return;
+    }
+    if (newPwd.trim().length < 6) {
+      setPwdError('Password baru minimal 6 karakter.');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdError('Konfirmasi password baru tidak cocok.');
+      return;
+    }
+
+    setSavingPwd(true);
+    try {
+      await cbtService.changeAdminPassword(adminToken, currentPwd, newPwd);
+      setCurrentPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+      setServerDefaultStatus(false);
+      setPwdSuccess('Password admin berhasil diperbarui.');
+      onPasswordChanged();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401 && err.message.includes('Sesi admin')) {
+        onClearToken();
+        return;
+      }
+      setPwdError(err instanceof Error ? err.message : 'Gagal memperbarui password admin.');
+    } finally {
+      setSavingPwd(false);
     }
   };
 
   const handleDownloadCsv = async (subject: SubjectId) => {
     if (!adminToken) return;
     try {
-      const response = await fetch(`/api/admin/export?subject=${encodeURIComponent(subject)}`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      if (!response.ok) {
-        throw new Error('Gagal mengunduh berkas CSV.');
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `rekap-tryout-${subject}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      await cbtService.downloadExportCsv(adminToken, subject);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Gagal ekspor CSV.');
+      handleAdminApiError(err, 'Gagal ekspor CSV.');
     }
   };
 
@@ -273,15 +281,11 @@ export function AdminDashboard({
     setAddError(null);
     setAdding(true);
     try {
-      await apiRequest('/api/admin/participants', {
-        method: 'POST',
-        token: adminToken,
-        body: {
-          participantNo: newNo,
-          fullName: newName,
-          schoolName: newSchool,
-          accessCode: newCode,
-        },
+      await cbtService.addParticipant(adminToken, {
+        participantNo: newNo,
+        fullName: newName,
+        schoolName: newSchool,
+        accessCode: newCode,
       });
       setShowAddModal(false);
       setNewNo('');
@@ -290,6 +294,10 @@ export function AdminDashboard({
       setNewCode('');
       await fetchDashboard();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onClearToken();
+        return;
+      }
       setAddError(err instanceof Error ? err.message : 'Gagal menambah peserta.');
     } finally {
       setAdding(false);
@@ -297,16 +305,13 @@ export function AdminDashboard({
   };
 
   const handleResetSession = async () => {
-    if (!adminToken || !resetTarget) return;
+    if (!resetTarget || !adminToken) return;
     try {
-      await apiRequest(
-        `/api/admin/sessions/${resetTarget.participant.id}/${resetTarget.subject}`,
-        { method: 'DELETE', token: adminToken }
-      );
+      await cbtService.resetSession(adminToken, resetTarget.participant.id, resetTarget.subject);
       setResetTarget(null);
       await fetchDashboard();
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Gagal mereset sesi peserta.');
+      handleAdminApiError(err, 'Gagal mereset sesi peserta.');
     }
   };
 
@@ -348,91 +353,81 @@ export function AdminDashboard({
     };
   }, [data]);
 
-  // Auth Gate View
   if (!adminToken) {
-    if (authStatusLoading) {
-      return (
-        <main className="max-w-lg mx-auto px-4 py-12">
-          <div className="bg-white border border-slate-200 rounded-xl p-6 h-56 animate-pulse" />
-        </main>
-      );
-    }
-
-    const isUnclaimed = authMode === 'unclaimed';
-
     return (
-      <main className="max-w-lg mx-auto px-4 py-12">
-        <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-emerald-800 text-xs font-medium">
-              <KeyRound className="w-4 h-4" />
+      <main className="max-w-md mx-auto px-4 py-14">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-800">
+              <KeyRound className="w-4 h-4 shrink-0" />
               <span>Portal Panitia SMP Muhammadiyah Kembaran</span>
             </div>
             <h1 className="font-display text-2xl font-bold text-slate-900">
-              {isUnclaimed ? 'Atur Token Admin Pertama Kali' : 'Masuk Portal Admin'}
+              Masuk Portal Admin
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              {isUnclaimed
-                ? 'Token admin server belum dikonfigurasi. Buat token rahasia panitia (minimal 8 karakter) untuk mengamankan dashboard.'
-                : 'Masukkan ADMIN_TOKEN panitia untuk memantau progres peserta, merilis kunci jawaban, dan mengunduh laporan CSV.'}
+              Masukkan password admin untuk mengelola peserta, merilis kunci jawaban, dan mengunduh rekap nilai.
             </p>
           </div>
 
-          <form onSubmit={isUnclaimed ? handleClaimAdmin : handleVerifyAdmin} className="space-y-4">
+          <form onSubmit={handleAdminLogin} className="space-y-4">
             <div>
-              <label htmlFor="adminToken" className="block text-sm font-medium text-slate-800 mb-1.5">
-                {isUnclaimed ? 'Buat Token Admin Baru' : 'Token Admin'}
+              <label
+                htmlFor="adminPassword"
+                className="block text-sm font-medium text-slate-800 mb-1.5"
+              >
+                Password Admin
               </label>
-              <input
-                id="adminToken"
-                type="password"
-                required
-                value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
-                placeholder={isUnclaimed ? 'Minimal 8 karakter' : 'Masukkan ADMIN_TOKEN'}
-                className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-900 font-mono text-sm focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
-              />
+              <div className="relative">
+                <input
+                  id="adminPassword"
+                  type={showLoginPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="Masukkan password admin"
+                  className="w-full h-11 pl-3.5 pr-10 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPassword((prev) => !prev)}
+                  aria-label={showLoginPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800"
+                >
+                  {showLoginPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
             </div>
 
-            {isUnclaimed && (
-              <div>
-                <label
-                  htmlFor="adminTokenConfirm"
-                  className="block text-sm font-medium text-slate-800 mb-1.5"
-                >
-                  Ulangi Token Admin
-                </label>
-                <input
-                  id="adminTokenConfirm"
-                  type="password"
-                  required
-                  value={tokenConfirmInput}
-                  onChange={(e) => setTokenConfirmInput(e.target.value)}
-                  placeholder="Ketik ulang token admin"
-                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-900 font-mono text-sm focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
-                />
+            {serverDefaultStatus && (
+              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-600 leading-relaxed">
+                Password bawaan awal:{' '}
+                <code className="font-mono font-semibold text-slate-900">admin123</code>. Setelah
+                masuk, silakan ubah di tab{' '}
+                <strong className="text-slate-800">Rilis Kunci &amp; Pengaturan</strong>.
               </div>
             )}
 
-            {authError && (
+            {loginError && (
               <div className="px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
-                {authError}
+                {loginError}
               </div>
             )}
 
             <button
               type="submit"
-              disabled={authSubmitting}
-              className="w-full h-11 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+              disabled={loggingIn}
+              className="w-full h-11 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
             >
-              {authSubmitting
-                ? 'Memverifikasi...'
-                : isUnclaimed
-                  ? 'Simpan Token & Buka Dashboard'
-                  : 'Masuk Dashboard Admin'}
+              {loggingIn ? 'Memeriksa...' : 'Masuk Dashboard Admin'}
             </button>
           </form>
-        </section>
+        </div>
       </main>
     );
   }
@@ -478,6 +473,22 @@ export function AdminDashboard({
           </button>
         </div>
       </div>
+
+      {isDefaultPassword && (
+        <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm text-amber-900">
+          <span>
+            Anda masih menggunakan password bawaan admin. Demi keamanan, segera ganti password di
+            menu pengaturan.
+          </span>
+          <button
+            type="button"
+            onClick={() => setTab('settings')}
+            className="text-xs font-semibold text-amber-900 underline underline-offset-2 self-start sm:self-auto shrink-0"
+          >
+            Ubah Password Sekarang
+          </button>
+        </div>
+      )}
 
       {dataError && (
         <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
@@ -739,14 +750,13 @@ export function AdminDashboard({
       {/* Tab 3: Release Keys & Duration Settings */}
       {tab === 'settings' && data && (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Release Answer Keys Card */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
             <div className="space-y-1">
               <h2 className="font-display text-lg font-bold text-slate-900">
                 Rilis Kunci Jawaban & Pembahasan
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Kunci jawaban tidak pernah dikirim ke browser peserta sebelum panitia mengaktifkan status rilis di bawah ini.
+                Kunci jawaban dan pembahasan hanya ditampilkan ke peserta setelah panitia mengaktifkan status rilis di bawah ini.
               </p>
             </div>
 
@@ -824,14 +834,13 @@ export function AdminDashboard({
             </div>
           </div>
 
-          {/* Exam Duration Card */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
             <div className="space-y-1">
               <h2 className="font-display text-lg font-bold text-slate-900">
                 Konfigurasi Durasi Ujian
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Menentukan durasi timer server untuk sesi ujian baru yang dimulai peserta.
+                Menentukan durasi waktu pengerjaan untuk sesi ujian baru yang dimulai peserta.
               </p>
             </div>
 
@@ -866,6 +875,104 @@ export function AdminDashboard({
               </button>
             </form>
           </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 lg:col-span-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-1">
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Ubah Password Admin
+                </h2>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Ganti password login Portal Admin panitia. Gunakan minimal 6 karakter yang mudah diingat panitia tetapi aman.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPwdFields((prev) => !prev)}
+                className="h-9 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
+              >
+                {showPwdFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showPwdFields ? 'Sembunyikan' : 'Tampilkan Karakter'}</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+              <div>
+                <label
+                  htmlFor="currentAdminPwd"
+                  className="block text-sm font-medium text-slate-800 mb-1.5"
+                >
+                  Password Saat Ini
+                </label>
+                <input
+                  id="currentAdminPwd"
+                  type={showPwdFields ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={currentPwd}
+                  onChange={(e) => setCurrentPwd(e.target.value)}
+                  placeholder="Masukkan password saat ini"
+                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-700"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="newAdminPwd"
+                  className="block text-sm font-medium text-slate-800 mb-1.5"
+                >
+                  Password Baru
+                </label>
+                <input
+                  id="newAdminPwd"
+                  type={showPwdFields ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-700"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="confirmAdminPwd"
+                  className="block text-sm font-medium text-slate-800 mb-1.5"
+                >
+                  Konfirmasi Password Baru
+                </label>
+                <input
+                  id="confirmAdminPwd"
+                  type={showPwdFields ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  placeholder="Ulangi password baru"
+                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-700"
+                />
+              </div>
+
+              <div className="md:col-span-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                <div>
+                  {pwdError && <p className="text-sm text-red-700 font-medium">{pwdError}</p>}
+                  {pwdSuccess && (
+                    <p className="text-sm text-emerald-700 font-medium">{pwdSuccess}</p>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingPwd}
+                  className="h-10 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors self-start sm:self-auto"
+                >
+                  {savingPwd ? 'Menyimpan...' : 'Simpan Password Baru'}
+                </button>
+              </div>
+            </form>
+          </div>
         </section>
       )}
 
@@ -882,7 +989,7 @@ export function AdminDashboard({
                 Tambah Peserta Tryout
               </h3>
               <p className="text-xs text-slate-500">
-                Kode akses akan langsung di-hash dengan SHA-256 di server.
+                Buat nomor peserta dan kode akses untuk login peserta ujian.
               </p>
             </div>
 

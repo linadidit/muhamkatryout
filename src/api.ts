@@ -32,6 +32,12 @@ export async function apiRequest<T>(
   const data = contentType.includes('application/json') ? await response.json() : null;
 
   if (!response.ok) {
+    if (response.status === 404 && !contentType.includes('application/json')) {
+      throw new ApiError(
+        'Layanan API server tidak ditemukan (404). Pastikan aplikasi dijalankan melalui server Node/Cloud Run, bukan hosting statis.',
+        404
+      );
+    }
     const msg =
       data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
         ? data.error

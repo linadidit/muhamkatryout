@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { closeDatabase, db, initDatabase } from './server/db.ts';
-import { hashSha256, seedDatabase } from './server/seed.ts';
+import { hashPasswordScrypt, hashSha256, seedDatabase } from './server/seed.ts';
 
 type SubjectId = 'matematika' | 'bahasa-indonesia';
 
@@ -74,25 +74,7 @@ function setSetting(key: string, value: string): void {
   `).run(key, value);
 }
 
-function getAdminAuthMode(): 'env' | 'claimed' | 'unclaimed' {
-  const envToken = (process.env.ADMIN_TOKEN ?? '').trim();
-  if (envToken.length > 0) {
-    return 'env';
-  }
-  const claimedHash = getSetting('admin_token_hash', '');
-  if (claimedHash.startsWith('scrypt:')) {
-    return 'claimed';
-  }
-  return 'unclaimed';
-}
-
-function hashScrypt(secret: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
-  return `scrypt:${salt}:${derived}`;
-}
-
-function verifyScrypt(secret: string, stored: string): boolean {
+function verifyPasswordScrypt(password: string, stored: string): boolean {
   const parts = stored.split(':');
   if (parts.length !== 3 || parts[0] !== 'scrypt') {
     return false;
@@ -101,24 +83,8 @@ function verifyScrypt(secret: string, stored: string): boolean {
   if (!salt || !expectedHex) {
     return false;
   }
-  const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return timingSafeHexEqual(derived, expectedHex);
-}
-
-function verifyAdminToken(candidate: string): boolean {
-  const trimmed = candidate.trim();
-  if (!trimmed) {
-    return false;
-  }
-  const envToken = (process.env.ADMIN_TOKEN ?? '').trim();
-  if (envToken.length > 0) {
-    return timingSafeHexEqual(hashSha256(trimmed), hashSha256(envToken));
-  }
-  const stored = getSetting('admin_token_hash', '');
-  if (!stored) {
-    return false;
-  }
-  return verifyScrypt(trimmed, stored);
 }
 
 function extractBearerToken(req: Request): string {
@@ -155,14 +121,19 @@ function requireParticipant(req: AuthenticatedRequest, res: Response, next: Next
 }
 
 function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const mode = getAdminAuthMode();
-  if (mode === 'unclaimed') {
-    res.status(403).json({ error: 'Token admin belum diatur. Silakan buat token admin terlebih dahulu.' });
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Sesi admin diperlukan. Silakan masuk terlebih dahulu.' });
     return;
   }
-  const token = extractBearerToken(req);
-  if (!verifyAdminToken(token)) {
-    res.status(401).json({ error: 'Token admin tidak valid.' });
+  const tokenHash = hashSha256(token);
+  const now = Date.now();
+  const row = db
+    .prepare(`SELECT token_hash FROM admin_sessions WHERE token_hash = ? AND expires_at > ?`)
+    .get(tokenHash, now) as { token_hash: string } | undefined;
+
+  if (!row) {
+    res.status(401).json({ error: 'Sesi admin berakhir atau tidak valid.' });
     return;
   }
   next();
@@ -782,56 +753,66 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Admin authentication status & one-time claim
-  app.get('/api/admin/auth-status', (_req, res) => {
-    const mode = getAdminAuthMode();
-    res.json({
-      configured: mode !== 'unclaimed',
-      mode,
-    });
+  // Admin authentication with changeable password (default seeded on first run)
+  app.get('/api/admin/status', (_req, res) => {
+    const isDefault = getSetting('admin_is_default_password', '1') === '1';
+    res.json({ isDefaultPassword: isDefault });
   });
 
-  app.post('/api/admin/claim', (req, res) => {
-    const mode = getAdminAuthMode();
-    if (mode !== 'unclaimed') {
-      res.status(409).json({ error: 'Token admin sudah dikonfigurasi.' });
+  app.post('/api/admin/login', (req, res) => {
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!password) {
+      res.status(400).json({ error: 'Password admin wajib diisi.' });
       return;
     }
 
-    const passcode = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
-    if (passcode.length < 8) {
-      res.status(400).json({ error: 'Token admin minimal harus terdiri dari 8 karakter.' });
+    const storedHash = getSetting('admin_password_hash', '');
+    if (!storedHash || !verifyPasswordScrypt(password, storedHash)) {
+      res.status(401).json({ error: 'Password admin tidak sesuai.' });
       return;
     }
 
-    const hashed = hashScrypt(passcode);
-    const info = db.prepare(`
-      INSERT OR IGNORE INTO settings(key, value) VALUES ('admin_token_hash', ?)
-    `).run(hashed);
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashSha256(rawToken);
+    const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+    db.prepare(`INSERT INTO admin_sessions(token_hash, expires_at) VALUES (?, ?)`).run(
+      tokenHash,
+      expiresAt
+    );
 
-    if (info.changes === 0) {
-      res.status(409).json({ error: 'Token admin sudah diklaim sebelumnya.' });
-      return;
-    }
-
-    res.json({ ok: true });
+    const isDefault = getSetting('admin_is_default_password', '1') === '1';
+    res.json({ token: rawToken, isDefaultPassword: isDefault });
   });
 
-  app.post('/api/admin/verify', (req, res) => {
-    const mode = getAdminAuthMode();
-    if (mode === 'unclaimed') {
-      res.status(403).json({ error: 'Token admin belum dibuat.' });
-      return;
-    }
-    const token = typeof req.body?.token === 'string' ? req.body.token : extractBearerToken(req);
-    if (!verifyAdminToken(token)) {
-      res.status(401).json({ error: 'Token admin tidak sesuai.' });
-      return;
+  app.post('/api/admin/logout', requireAdmin, (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(hashSha256(token));
     }
     res.json({ ok: true });
   });
 
-  // Admin: list participants & progress across both subjects
+  app.post('/api/admin/change-password', requireAdmin, (req, res) => {
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+
+    if (!currentPassword || newPassword.length < 6) {
+      res.status(400).json({ error: 'Password saat ini dan password baru (minimal 6 karakter) wajib diisi.' });
+      return;
+    }
+
+    const storedHash = getSetting('admin_password_hash', '');
+    if (!storedHash || !verifyPasswordScrypt(currentPassword, storedHash)) {
+      res.status(401).json({ error: 'Password saat ini tidak sesuai.' });
+      return;
+    }
+
+    setSetting('admin_password_hash', hashPasswordScrypt(newPassword));
+    setSetting('admin_is_default_password', '0');
+    res.json({ ok: true });
+  });
+
+  // Admin protected endpoints
   app.get('/api/admin/participants', requireAdmin, (_req, res) => {
     const now = Date.now();
 

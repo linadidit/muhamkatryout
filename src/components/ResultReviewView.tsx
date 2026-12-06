@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Lock, MinusCircle, XCircle } from 'lucide-react';
-import { apiRequest } from '../api.ts';
+import { cbtService } from '../services/cbtService.ts';
 import type { ExamResultResponse, SubjectId } from '../types.ts';
 
 interface ResultReviewViewProps {
@@ -35,7 +35,8 @@ export function ResultReviewView({ token, subject, onBack }: ResultReviewViewPro
     let active = true;
     setLoading(true);
     setError(null);
-    apiRequest<ExamResultResponse>(`/api/result?subject=${encodeURIComponent(subject)}`, { token })
+    cbtService
+      .getResult(token, subject)
       .then((res) => {
         if (active) setResult(res);
       })

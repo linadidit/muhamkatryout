@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { apiRequest } from './api.ts';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { ExamWorkspace } from './components/ExamWorkspace.tsx';
 import { GuideSection } from './components/GuideSection.tsx';
@@ -7,6 +6,7 @@ import { LoginPortal } from './components/LoginPortal.tsx';
 import { ResultReviewView } from './components/ResultReviewView.tsx';
 import { SubjectDashboard } from './components/SubjectDashboard.tsx';
 import { TopBar, type ActiveRoute } from './components/TopBar.tsx';
+import { cbtService } from './services/cbtService.ts';
 import type { Participant, SubjectId, SubjectSummary } from './types.ts';
 
 export default function App() {
@@ -17,15 +17,16 @@ export default function App() {
   const [loadingSubjects, setLoadingSubjects] = useState(false);
 
   const [activeSubject, setActiveSubject] = useState<SubjectId>('matematika');
+
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminIsDefaultPassword, setAdminIsDefaultPassword] = useState<boolean>(false);
 
   const loadSubjects = useCallback(async (token: string) => {
     setLoadingSubjects(true);
     try {
-      const res = await apiRequest<{ subjects: SubjectSummary[] }>('/api/subjects', { token });
+      const res = await cbtService.getSubjects(token);
       setSubjects(res.subjects);
     } catch {
-      // If token expired, log out cleanly
       setParticipantToken(null);
       setParticipant(null);
       setSubjects([]);
@@ -49,7 +50,7 @@ export default function App() {
   const handleLogoutParticipant = async () => {
     if (participantToken) {
       try {
-        await apiRequest('/api/logout', { method: 'POST', token: participantToken });
+        await cbtService.logoutParticipant(participantToken);
       } catch {
         // ignore network error on logout
       }
@@ -60,13 +61,22 @@ export default function App() {
     setRoute('home');
   };
 
+  const handleLogoutAdmin = async () => {
+    if (adminToken) {
+      try {
+        await cbtService.logoutAdmin(adminToken);
+      } catch {
+        // ignore network error on logout
+      }
+    }
+    setAdminToken(null);
+    setAdminIsDefaultPassword(false);
+    setRoute('home');
+  };
+
   const handleStartExam = async (subject: SubjectId) => {
     if (!participantToken) return;
-    await apiRequest('/api/exam/start', {
-      method: 'POST',
-      token: participantToken,
-      body: { subject },
-    });
+    await cbtService.startExam(participantToken, subject);
     setActiveSubject(subject);
     setRoute('exam');
   };
@@ -103,10 +113,7 @@ export default function App() {
           }
         }}
         onLogoutParticipant={handleLogoutParticipant}
-        onLogoutAdmin={() => {
-          setAdminToken(null);
-          setRoute('home');
-        }}
+        onLogoutAdmin={handleLogoutAdmin}
       />
 
       <div className="flex-1">
@@ -115,8 +122,16 @@ export default function App() {
         {route === 'admin' && (
           <AdminDashboard
             adminToken={adminToken}
-            onAuthenticated={(tok) => setAdminToken(tok)}
-            onClearToken={() => setAdminToken(null)}
+            isDefaultPassword={adminIsDefaultPassword}
+            onAuthenticated={(token, isDefault) => {
+              setAdminToken(token);
+              setAdminIsDefaultPassword(isDefault);
+            }}
+            onPasswordChanged={() => setAdminIsDefaultPassword(false)}
+            onClearToken={() => {
+              setAdminToken(null);
+              setAdminIsDefaultPassword(false);
+            }}
           />
         )}
 

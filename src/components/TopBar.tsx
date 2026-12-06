@@ -40,6 +40,9 @@ export function TopBar({
     onNavigate('home');
   };
 
+  const isSecondaryExitAction =
+    !isExamLocked && ((activeRoute === 'admin' && isAdminLoggedIn) || isParticipantLoggedIn);
+
   const actionLabel = isExamLocked
     ? 'Daftar Sesi'
     : activeRoute === 'admin' && isAdminLoggedIn
@@ -118,7 +121,7 @@ export function TopBar({
             type="button"
             onClick={handleActionClick}
             className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${
-              isParticipantLoggedIn || (activeRoute === 'admin' && isAdminLoggedIn)
+              isSecondaryExitAction
                 ? 'bg-slate-100 text-slate-900 hover:bg-slate-200 border border-slate-200'
                 : 'bg-emerald-700 text-white hover:bg-emerald-800'
             }`}
@@ -128,7 +131,7 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Mobile Secondary Navigation Row (only below md, strictly compact) */}
+      {/* Mobile Secondary Navigation Row */}
       <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-5 overflow-x-auto text-xs font-medium">
         <button
           type="button"

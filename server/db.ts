@@ -101,6 +101,11 @@ export function initDatabase(): void {
       FOREIGN KEY(participant_id) REFERENCES participants(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token_hash TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_sessions_participant ON exam_sessions(participant_id);
     CREATE INDEX IF NOT EXISTS idx_questions_subject ON questions(subject, number);
   `);

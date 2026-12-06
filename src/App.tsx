@@ -19,7 +19,6 @@ export default function App() {
   const [activeSubject, setActiveSubject] = useState<SubjectId>('matematika');
 
   const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [adminIsDefaultPassword, setAdminIsDefaultPassword] = useState<boolean>(false);
 
   const loadSubjects = useCallback(async (token: string) => {
     setLoadingSubjects(true);
@@ -70,7 +69,6 @@ export default function App() {
       }
     }
     setAdminToken(null);
-    setAdminIsDefaultPassword(false);
     setRoute('home');
   };
 
@@ -122,16 +120,8 @@ export default function App() {
         {route === 'admin' && (
           <AdminDashboard
             adminToken={adminToken}
-            isDefaultPassword={adminIsDefaultPassword}
-            onAuthenticated={(token, isDefault) => {
-              setAdminToken(token);
-              setAdminIsDefaultPassword(isDefault);
-            }}
-            onPasswordChanged={() => setAdminIsDefaultPassword(false)}
-            onClearToken={() => {
-              setAdminToken(null);
-              setAdminIsDefaultPassword(false);
-            }}
+            onAuthenticated={(token) => setAdminToken(token)}
+            onClearToken={() => setAdminToken(null)}
           />
         )}
 

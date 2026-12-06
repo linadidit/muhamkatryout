@@ -6,6 +6,7 @@ import {
 } from '../data/questionBank.ts';
 import type {
   AdminDashboardData,
+  AdminParticipantDetailResponse,
   AdminQuestionItem,
   ExamResultResponse,
   ExamStateResponse,
@@ -56,23 +57,55 @@ interface LocalStore {
   adminIsDefaultPassword?: boolean;
 }
 
-let serverAvailablePromise: Promise<boolean> | null = null;
+export interface BackendStatusInfo {
+  connected: boolean;
+  storage: 'postgres' | 'sqlite' | 'memory' | 'local';
+  persistent: boolean;
+}
+
+let serverStatusCache: BackendStatusInfo | null = null;
+let serverCheckedAt = 0;
+
+async function checkServerHealth(force = false): Promise<BackendStatusInfo> {
+  if (!force && serverStatusCache?.connected === true) {
+    return serverStatusCache;
+  }
+  const now = Date.now();
+  if (!force && serverStatusCache?.connected === false && now - serverCheckedAt < 10_000) {
+    return serverStatusCache;
+  }
+  serverCheckedAt = now;
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    const ct = res.headers.get('content-type') ?? '';
+    if (!res.ok || !ct.includes('application/json')) {
+      serverStatusCache = { connected: false, storage: 'local', persistent: false };
+      return serverStatusCache;
+    }
+    const data = (await res.json()) as {
+      ok?: boolean;
+      storage?: 'postgres' | 'sqlite' | 'memory';
+      persistent?: boolean;
+    };
+    if (data?.ok === true) {
+      serverStatusCache = {
+        connected: true,
+        storage: data.storage ?? 'sqlite',
+        persistent: data.persistent ?? true,
+      };
+      return serverStatusCache;
+    }
+    serverStatusCache = { connected: false, storage: 'local', persistent: false };
+    return serverStatusCache;
+  } catch {
+    serverStatusCache = { connected: false, storage: 'local', persistent: false };
+    return serverStatusCache;
+  }
+}
 
 async function isServerAvailable(): Promise<boolean> {
-  if (!serverAvailablePromise) {
-    serverAvailablePromise = (async () => {
-      try {
-        const res = await fetch('/api/health', { cache: 'no-store' });
-        const ct = res.headers.get('content-type') ?? '';
-        if (!res.ok || !ct.includes('application/json')) return false;
-        const data = (await res.json()) as { ok?: boolean };
-        return data?.ok === true;
-      } catch {
-        return false;
-      }
-    })();
-  }
-  return serverAvailablePromise;
+  const status = await checkServerHealth(false);
+  return status.connected;
 }
 
 async function sha256Hex(input: string): Promise<string> {
@@ -173,8 +206,41 @@ async function loadLocalStore(): Promise<LocalStore> {
   return store;
 }
 
+const LOCAL_SYNC_CHANNEL = 'muhamka_tka_sync';
+
 function saveLocalStore(store: LocalStore): void {
   window.localStorage.setItem(LOCAL_STORE_KEY, JSON.stringify(store));
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const ch = new BroadcastChannel(LOCAL_SYNC_CHANNEL);
+      ch.postMessage({ type: 'store-updated', ts: Date.now() });
+      ch.close();
+    } catch {
+      // ignore BroadcastChannel error
+    }
+  }
+}
+
+export function subscribeLocalSync(onSync: () => void): () => void {
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === LOCAL_STORE_KEY) onSync();
+  };
+  window.addEventListener('storage', handleStorage);
+
+  let channel: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel(LOCAL_SYNC_CHANNEL);
+      channel.onmessage = () => onSync();
+    } catch {
+      channel = null;
+    }
+  }
+
+  return () => {
+    window.removeEventListener('storage', handleStorage);
+    if (channel) channel.close();
+  };
 }
 
 function finalizeLocalSession(session: LocalSession): LocalSession {
@@ -216,6 +282,10 @@ function sanitizeCsvCell(val: unknown): string {
 }
 
 export const cbtService = {
+  async getBackendStatus(): Promise<BackendStatusInfo> {
+    return checkServerHealth(false);
+  },
+
   async loginParticipant(
     fullNameInput: string,
     schoolNameInput: string
@@ -792,7 +862,127 @@ export const cbtService = {
     }));
   },
 
-  async downloadExportCsv(adminToken: string, subject: SubjectId): Promise<void> {
+  async getParticipantDetail(
+    adminToken: string,
+    participantId: number
+  ): Promise<AdminParticipantDetailResponse> {
+    if (await isServerAvailable()) {
+      return apiRequest<AdminParticipantDetailResponse>(
+        `/api/admin/participants/${participantId}/detail`,
+        { token: adminToken }
+      );
+    }
+
+    if (!adminToken) {
+      throw new ApiError('Sesi admin diperlukan.', 401);
+    }
+
+    const store = await loadLocalStore();
+    const p = store.participants.find((item) => item.id === participantId);
+    if (!p) {
+      throw new ApiError('Peserta tidak ditemukan.', 404);
+    }
+
+    const now = Date.now();
+    let changed = false;
+
+    const buildDetail = (subj: SubjectId) => {
+      const questions = getQuestionsForSubject(subj);
+      const s = store.sessions.find((item) => item.participantId === p.id && item.subject === subj);
+      if (s && s.submittedAt === null && now >= s.endsAt) {
+        finalizeLocalSession(s);
+        changed = true;
+      }
+
+      if (!s) {
+        return {
+          subject: subj,
+          title: subj === 'matematika' ? 'Matematika' : 'Bahasa Indonesia',
+          status: 'not_started' as const,
+          startedAt: null,
+          endsAt: null,
+          submittedAt: null,
+          score: null,
+          correctCount: null,
+          wrongCount: null,
+          blankCount: null,
+          answeredCount: 0,
+          totalQuestions: questions.length,
+          items: [],
+        };
+      }
+
+      const items = questions.map((q) => {
+        const userAnswer = s.answers[q.id] ?? null;
+        const blank = isBlankAnswer(q.question_type, userAnswer);
+        const correct = !blank && isCorrectAnswer(q.question_type, userAnswer, q.answer);
+        return {
+          id: q.id,
+          number: q.number,
+          questionType: q.question_type,
+          prompt: q.prompt,
+          options: q.options,
+          userAnswer,
+          correctAnswer: q.answer,
+          isCorrect: correct,
+          isBlank: blank,
+          explanation: q.explanation,
+        };
+      });
+
+      return {
+        subject: subj,
+        title: subj === 'matematika' ? 'Matematika' : 'Bahasa Indonesia',
+        status: s.submittedAt !== null ? ('submitted' as const) : ('in_progress' as const),
+        startedAt: s.startedAt,
+        endsAt: s.endsAt,
+        submittedAt: s.submittedAt,
+        score: s.score,
+        correctCount: s.correctCount,
+        wrongCount: s.wrongCount,
+        blankCount: s.blankCount,
+        answeredCount: Object.keys(s.answers).length,
+        totalQuestions: questions.length,
+        items,
+      };
+    };
+
+    const result: AdminParticipantDetailResponse = {
+      participant: {
+        id: p.id,
+        participantNo: p.participantNo,
+        fullName: p.fullName,
+        schoolName: p.schoolName,
+      },
+      matematika: buildDetail('matematika'),
+      bahasaIndonesia: buildDetail('bahasa-indonesia'),
+      serverNow: now,
+    };
+
+    if (changed) saveLocalStore(store);
+    return result;
+  },
+
+  async deleteParticipant(adminToken: string, participantId: number): Promise<void> {
+    if (await isServerAvailable()) {
+      await apiRequest(`/api/admin/participants/${participantId}`, {
+        method: 'DELETE',
+        token: adminToken,
+      });
+      return;
+    }
+
+    if (!adminToken) {
+      throw new ApiError('Sesi admin diperlukan.', 401);
+    }
+
+    const store = await loadLocalStore();
+    store.participants = store.participants.filter((p) => p.id !== participantId);
+    store.sessions = store.sessions.filter((s) => s.participantId !== participantId);
+    saveLocalStore(store);
+  },
+
+  async downloadExportCsv(adminToken: string, subject: SubjectId | 'all'): Promise<void> {
     if (await isServerAvailable()) {
       const response = await fetch(`/api/admin/export?subject=${encodeURIComponent(subject)}`, {
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -805,7 +995,8 @@ export const cbtService = {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rekap-tryout-${subject}.csv`;
+      a.download =
+        subject === 'all' ? 'rekap-gabungan-tryout.csv' : `rekap-tryout-${subject}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -818,8 +1009,98 @@ export const cbtService = {
     }
 
     const store = await loadLocalStore();
+    const now = Date.now();
+    let changed = false;
+    for (const s of store.sessions) {
+      if (s.submittedAt === null && now >= s.endsAt) {
+        finalizeLocalSession(s);
+        changed = true;
+      }
+    }
+    if (changed) saveLocalStore(store);
+
+    if (subject === 'all') {
+      const enriched = store.participants.map((p) => {
+        const mat = store.sessions.find(
+          (item) => item.participantId === p.id && item.subject === 'matematika'
+        );
+        const bin = store.sessions.find(
+          (item) => item.participantId === p.id && item.subject === 'bahasa-indonesia'
+        );
+        const matScore = mat && mat.submittedAt !== null ? mat.score : null;
+        const binScore = bin && bin.submittedAt !== null ? bin.score : null;
+        const scores = [matScore, binScore].filter((x): x is number => x !== null);
+        const avg =
+          scores.length > 0
+            ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10
+            : null;
+        return { p, mat, bin, matScore, binScore, avg };
+      });
+
+      enriched.sort((a, b) => {
+        if (a.avg === null && b.avg === null) return a.p.id - b.p.id;
+        if (a.avg === null) return 1;
+        if (b.avg === null) return -1;
+        return b.avg - a.avg || a.p.id - b.p.id;
+      });
+
+      const header = [
+        'Peringkat',
+        'ID Peserta',
+        'Nama Peserta',
+        'Asal Sekolah',
+        'Status Matematika',
+        'Nilai Matematika',
+        'Benar Matematika',
+        'Status B. Indonesia',
+        'Nilai B. Indonesia',
+        'Benar B. Indonesia',
+        'Rata-Rata Nilai',
+      ];
+      const lines = [header.map(sanitizeCsvCell).join(',')];
+
+      const fmtStatus = (s?: LocalSession) =>
+        s?.submittedAt !== null && s?.submittedAt !== undefined
+          ? 'Selesai'
+          : s?.startedAt !== null && s?.startedAt !== undefined
+            ? 'Sedang Mengerjakan'
+            : 'Belum Mulai';
+
+      enriched.forEach((row, idx) => {
+        lines.push(
+          [
+            row.avg !== null ? idx + 1 : '-',
+            row.p.participantNo,
+            row.p.fullName,
+            row.p.schoolName,
+            fmtStatus(row.mat),
+            row.matScore ?? '-',
+            row.mat?.correctCount ?? '-',
+            fmtStatus(row.bin),
+            row.binScore ?? '-',
+            row.bin?.correctCount ?? '-',
+            row.avg ?? '-',
+          ]
+            .map(sanitizeCsvCell)
+            .join(',')
+        );
+      });
+
+      const csv = '\uFEFF' + lines.join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'rekap-gabungan-tryout.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return;
+    }
+
     const header = [
-      'No Peserta',
+      'ID Peserta',
       'Nama Lengkap',
       'Asal Sekolah',
       'Mata Pelajaran',

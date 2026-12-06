@@ -128,3 +128,26 @@ export interface AdminQuestionItem {
   answer: unknown;
   explanation: string;
 }
+
+export interface AdminParticipantSubjectDetail {
+  subject: SubjectId;
+  title: string;
+  status: 'not_started' | 'in_progress' | 'submitted';
+  startedAt: number | null;
+  endsAt: number | null;
+  submittedAt: number | null;
+  score: number | null;
+  correctCount: number | null;
+  wrongCount: number | null;
+  blankCount: number | null;
+  answeredCount: number;
+  totalQuestions: number;
+  items: ResultReviewItem[];
+}
+
+export interface AdminParticipantDetailResponse {
+  participant: Participant;
+  matematika: AdminParticipantSubjectDetail;
+  bahasaIndonesia: AdminParticipantSubjectDetail;
+  serverNow: number;
+}

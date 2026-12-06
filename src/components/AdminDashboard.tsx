@@ -1,29 +1,42 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Download,
   Eye,
   EyeOff,
+  FileSearch,
   KeyRound,
   Lock,
   RefreshCw,
   RotateCcw,
   Search,
+  Trash2,
   Unlock,
+  X,
 } from 'lucide-react';
 import { ApiError } from '../api.ts';
-import { cbtService } from '../services/cbtService.ts';
+import {
+  cbtService,
+  subscribeLocalSync,
+  type BackendStatusInfo,
+} from '../services/cbtService.ts';
 import type {
   AdminDashboardData,
+  AdminParticipantDetailResponse,
   AdminParticipantRow,
+  AdminParticipantSubjectDetail,
   AdminQuestionItem,
   AdminSubjectProgress,
+  QuestionOption,
+  QuestionType,
   SubjectId,
 } from '../types.ts';
 
-type AdminTab = 'participants' | 'questions' | 'settings';
+type AdminTab = 'participants' | 'results' | 'questions' | 'settings';
 type StatusFilter = 'all' | 'in_progress' | 'submitted' | 'not_started';
+type ResultSortBy = 'avg_desc' | 'mat_desc' | 'bin_desc' | 'name_asc' | 'school_asc';
 
 function renderSubjectCell(progress: AdminSubjectProgress) {
   if (progress.status === 'submitted') {
@@ -34,7 +47,8 @@ function renderSubjectCell(progress: AdminSubjectProgress) {
           <span>Selesai</span>
         </div>
         <div className="font-mono text-xs text-slate-600 tabular-nums">
-          Skor: <strong className="text-slate-900">{progress.score?.toFixed(1) ?? '-'}</strong> ({progress.correctCount ?? 0}B/{progress.wrongCount ?? 0}S)
+          Skor: <strong className="text-slate-900">{progress.score?.toFixed(1) ?? '-'}</strong> (
+          {progress.correctCount ?? 0}B/{progress.wrongCount ?? 0}S)
         </div>
       </div>
     );
@@ -55,41 +69,86 @@ function renderSubjectCell(progress: AdminSubjectProgress) {
   return <span className="text-xs text-slate-400">Belum mulai</span>;
 }
 
+function formatParticipantAnswer(
+  questionType: QuestionType,
+  ans: unknown,
+  options: QuestionOption[]
+): string {
+  if (ans === null || ans === undefined) return 'Tidak dijawab';
+  if (questionType === 'PG') {
+    if (typeof ans !== 'string' || !ans) return 'Tidak dijawab';
+    const opt = options.find((o) => o.id === ans);
+    return opt ? `${ans}. ${opt.text}` : ans;
+  }
+  if (questionType === 'PGK-MCMA') {
+    if (!Array.isArray(ans) || ans.length === 0) return 'Tidak dijawab';
+    return ans.join(', ');
+  }
+  if (questionType === 'PGK-KATEGORI') {
+    if (typeof ans !== 'object' || Array.isArray(ans)) return 'Tidak dijawab';
+    const entries = Object.entries(ans as Record<string, unknown>);
+    if (entries.length === 0) return 'Tidak dijawab';
+    return entries.map(([k, v]) => `${k}: ${v === 'B' ? 'Benar' : v === 'S' ? 'Salah' : '-'}`).join(' · ');
+  }
+  return String(ans);
+}
+
+function computeAverageScore(p: AdminParticipantRow): number | null {
+  const mat = p.matematika.status === 'submitted' ? p.matematika.score : null;
+  const bin = p.bahasaIndonesia.status === 'submitted' ? p.bahasaIndonesia.score : null;
+  const scores = [mat, bin].filter((s): s is number => s !== null);
+  if (scores.length === 0) return null;
+  return Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10;
+}
+
+function formatDurationMinutes(startedAt: number | null, submittedAt: number | null): string {
+  if (!startedAt || !submittedAt) return '-';
+  const mins = Math.max(1, Math.round((submittedAt - startedAt) / 60_000));
+  return `${mins} menit`;
+}
+
 interface AdminDashboardProps {
   adminToken: string | null;
-  isDefaultPassword: boolean;
-  onAuthenticated: (token: string, isDefaultPassword: boolean) => void;
-  onPasswordChanged: () => void;
+  onAuthenticated: (token: string) => void;
   onClearToken: () => void;
 }
 
 export function AdminDashboard({
   adminToken,
-  isDefaultPassword,
   onAuthenticated,
-  onPasswordChanged,
   onClearToken,
 }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('participants');
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [loadingData, setLoadingData] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [backendStatus, setBackendStatus] = useState<BackendStatusInfo | null>(null);
 
   // Admin login state
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
-  const [serverDefaultStatus, setServerDefaultStatus] = useState<boolean>(isDefaultPassword);
 
+  // Filters & sorting
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [schoolFilter, setSchoolFilter] = useState<string>('all');
+  const [resultSortBy, setResultSortBy] = useState<ResultSortBy>('avg_desc');
 
-  // Reset confirmation
+  // Participant Detail modal state
+  const [detailData, setDetailData] = useState<AdminParticipantDetailResponse | null>(null);
+  const [detailSubject, setDetailSubject] = useState<SubjectId>('matematika');
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
+  // Reset & Delete confirmation
   const [resetTarget, setResetTarget] = useState<{
     participant: AdminParticipantRow;
     subject: SubjectId;
   } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminParticipantRow | null>(null);
+  const [deletingParticipant, setDeletingParticipant] = useState(false);
 
   // Question bank tab state
   const [questionSubject, setQuestionSubject] = useState<SubjectId>('matematika');
@@ -109,21 +168,6 @@ export function AdminDashboard({
   const [pwdSuccess, setPwdSuccess] = useState<string | null>(null);
   const [savingPwd, setSavingPwd] = useState(false);
 
-  useEffect(() => {
-    setServerDefaultStatus(isDefaultPassword);
-  }, [isDefaultPassword]);
-
-  useEffect(() => {
-    if (!adminToken) {
-      cbtService
-        .getAdminStatus()
-        .then((res) => setServerDefaultStatus(res.isDefaultPassword))
-        .catch(() => {
-          // ignore status fetch error
-        });
-    }
-  }, [adminToken]);
-
   const handleAdminApiError = useCallback(
     (err: unknown, fallbackMessage: string) => {
       if (err instanceof ApiError && err.status === 401) {
@@ -142,7 +186,7 @@ export function AdminDashboard({
     try {
       const res = await cbtService.loginAdmin(loginPassword);
       setLoginPassword('');
-      onAuthenticated(res.token, res.isDefaultPassword);
+      onAuthenticated(res.token);
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : 'Gagal masuk ke portal admin.');
     } finally {
@@ -150,25 +194,63 @@ export function AdminDashboard({
     }
   };
 
-  const fetchDashboard = useCallback(async () => {
-    if (!adminToken) return;
-    setLoadingData(true);
-    setDataError(null);
-    try {
-      const res = await cbtService.getAdminDashboard(adminToken);
-      setData(res);
-      setDurationMinutesInput(String(Math.round(res.settings.examDurationSeconds / 60)));
-    } catch (err) {
-      handleAdminApiError(err, 'Gagal memuat data admin.');
-    } finally {
-      setLoadingData(false);
-    }
-  }, [adminToken, handleAdminApiError]);
+  const fetchDashboard = useCallback(
+    async (silent = false) => {
+      if (!adminToken) return;
+      if (!silent) {
+        setLoadingData(true);
+        setDataError(null);
+      }
+      try {
+        const res = await cbtService.getAdminDashboard(adminToken);
+        setData(res);
+        setLastSyncedAt(Date.now());
+        if (!silent) {
+          setDurationMinutesInput(String(Math.round(res.settings.examDurationSeconds / 60)));
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          onClearToken();
+          return;
+        }
+        if (!silent) {
+          handleAdminApiError(err, 'Gagal memuat data admin.');
+        }
+      } finally {
+        if (!silent) {
+          setLoadingData(false);
+        }
+      }
+    },
+    [adminToken, handleAdminApiError, onClearToken]
+  );
 
   useEffect(() => {
-    if (adminToken) {
-      fetchDashboard();
-    }
+    if (!adminToken) return;
+    fetchDashboard(false);
+    void cbtService.getBackendStatus().then(setBackendStatus);
+
+    // Real-time auto-sync every 5 seconds + local cross-tab sync + window focus sync
+    const interval = window.setInterval(() => {
+      fetchDashboard(true);
+    }, 5000);
+
+    const unsubscribeLocal = subscribeLocalSync(() => {
+      fetchDashboard(true);
+    });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchDashboard(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(interval);
+      unsubscribeLocal();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [adminToken, fetchDashboard]);
 
   const fetchQuestions = useCallback(async () => {
@@ -194,11 +276,27 @@ export function AdminDashboard({
     }
   }, [adminToken, tab, fetchQuestions]);
 
+  const handleOpenDetail = async (participant: AdminParticipantRow) => {
+    if (!adminToken) return;
+    setLoadingDetail(true);
+    setDetailSubject(
+      participant.matematika.status !== 'not_started' ? 'matematika' : 'bahasa-indonesia'
+    );
+    try {
+      const res = await cbtService.getParticipantDetail(adminToken, participant.id);
+      setDetailData(res);
+    } catch (err) {
+      handleAdminApiError(err, 'Gagal memuat detail hasil peserta.');
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
   const handleToggleRelease = async (subject: SubjectId, released: boolean) => {
     if (!adminToken) return;
     try {
       await cbtService.setRelease(adminToken, subject, released);
-      await fetchDashboard();
+      await fetchDashboard(false);
     } catch (err) {
       handleAdminApiError(err, 'Gagal mengubah status rilis.');
     }
@@ -211,7 +309,7 @@ export function AdminDashboard({
     try {
       await cbtService.setDurationMinutes(adminToken, Number(durationMinutesInput));
       setSettingsSavedMsg('Durasi ujian berhasil diperbarui.');
-      await fetchDashboard();
+      await fetchDashboard(false);
     } catch (err) {
       handleAdminApiError(err, 'Gagal menyimpan pengaturan.');
     }
@@ -242,9 +340,7 @@ export function AdminDashboard({
       setCurrentPwd('');
       setNewPwd('');
       setConfirmPwd('');
-      setServerDefaultStatus(false);
       setPwdSuccess('Password admin berhasil diperbarui.');
-      onPasswordChanged();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401 && err.message.includes('Sesi admin')) {
         onClearToken();
@@ -256,7 +352,7 @@ export function AdminDashboard({
     }
   };
 
-  const handleDownloadCsv = async (subject: SubjectId) => {
+  const handleDownloadCsv = async (subject: SubjectId | 'all') => {
     if (!adminToken) return;
     try {
       await cbtService.downloadExportCsv(adminToken, subject);
@@ -270,11 +366,38 @@ export function AdminDashboard({
     try {
       await cbtService.resetSession(adminToken, resetTarget.participant.id, resetTarget.subject);
       setResetTarget(null);
-      await fetchDashboard();
+      await fetchDashboard(false);
     } catch (err) {
       handleAdminApiError(err, 'Gagal mereset sesi peserta.');
     }
   };
+
+  const handleDeleteParticipant = async () => {
+    if (!deleteTarget || !adminToken) return;
+    setDeletingParticipant(true);
+    try {
+      await cbtService.deleteParticipant(adminToken, deleteTarget.id);
+      setDeleteTarget(null);
+      if (detailData?.participant.id === deleteTarget.id) {
+        setDetailData(null);
+      }
+      await fetchDashboard(false);
+    } catch (err) {
+      handleAdminApiError(err, 'Gagal menghapus data peserta.');
+    } finally {
+      setDeletingParticipant(false);
+    }
+  };
+
+  const schoolOptions = useMemo(() => {
+    if (!data) return [];
+    const set = new Set<string>();
+    for (const p of data.participants) {
+      const s = p.schoolName.trim();
+      if (s) set.add(s);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [data]);
 
   const filteredParticipants = useMemo(() => {
     if (!data) return [];
@@ -287,30 +410,143 @@ export function AdminDashboard({
         p.schoolName.toLowerCase().includes(q);
 
       if (!matchesSearch) return false;
+      if (schoolFilter !== 'all' && p.schoolName.trim() !== schoolFilter) return false;
       if (statusFilter === 'all') return true;
       return p.matematika.status === statusFilter || p.bahasaIndonesia.status === statusFilter;
     });
-  }, [data, searchQuery, statusFilter]);
+  }, [data, searchQuery, schoolFilter, statusFilter]);
+
+  const rankedResults = useMemo(() => {
+    if (!data) return [];
+    const base = data.participants
+      .filter((p) => schoolFilter === 'all' || p.schoolName.trim() === schoolFilter)
+      .map((p) => ({
+        participant: p,
+        matScore: p.matematika.status === 'submitted' ? p.matematika.score : null,
+        binScore: p.bahasaIndonesia.status === 'submitted' ? p.bahasaIndonesia.score : null,
+        avgScore: computeAverageScore(p),
+      }));
+
+    base.sort((a, b) => {
+      if (resultSortBy === 'name_asc') {
+        return a.participant.fullName.localeCompare(b.participant.fullName, 'id');
+      }
+      if (resultSortBy === 'school_asc') {
+        return (
+          a.participant.schoolName.localeCompare(b.participant.schoolName, 'id') ||
+          a.participant.fullName.localeCompare(b.participant.fullName, 'id')
+        );
+      }
+      if (resultSortBy === 'mat_desc') {
+        if (a.matScore === null && b.matScore === null) return a.participant.id - b.participant.id;
+        if (a.matScore === null) return 1;
+        if (b.matScore === null) return -1;
+        return b.matScore - a.matScore;
+      }
+      if (resultSortBy === 'bin_desc') {
+        if (a.binScore === null && b.binScore === null) return a.participant.id - b.participant.id;
+        if (a.binScore === null) return 1;
+        if (b.binScore === null) return -1;
+        return b.binScore - a.binScore;
+      }
+      // avg_desc
+      if (a.avgScore === null && b.avgScore === null) return a.participant.id - b.participant.id;
+      if (a.avgScore === null) return 1;
+      if (b.avgScore === null) return -1;
+      return b.avgScore - a.avgScore || a.participant.id - b.participant.id;
+    });
+
+    return base;
+  }, [data, schoolFilter, resultSortBy]);
+
+  const schoolSummary = useMemo(() => {
+    if (!data) return [];
+    const groups = new Map<
+      string,
+      {
+        schoolName: string;
+        participantCount: number;
+        matScores: number[];
+        binScores: number[];
+      }
+    >();
+
+    for (const p of data.participants) {
+      const key = p.schoolName.trim() || 'Tidak Diketahui';
+      let entry = groups.get(key);
+      if (!entry) {
+        entry = { schoolName: key, participantCount: 0, matScores: [], binScores: [] };
+        groups.set(key, entry);
+      }
+      entry.participantCount += 1;
+      if (p.matematika.status === 'submitted' && p.matematika.score !== null) {
+        entry.matScores.push(p.matematika.score);
+      }
+      if (p.bahasaIndonesia.status === 'submitted' && p.bahasaIndonesia.score !== null) {
+        entry.binScores.push(p.bahasaIndonesia.score);
+      }
+    }
+
+    const avgOf = (arr: number[]) =>
+      arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+
+    return Array.from(groups.values())
+      .map((g) => {
+        const matAvg = avgOf(g.matScores);
+        const binAvg = avgOf(g.binScores);
+        const combined = avgOf([...g.matScores, ...g.binScores]);
+        return {
+          ...g,
+          matAvg,
+          binAvg,
+          combinedAvg: combined,
+        };
+      })
+      .sort((a, b) => {
+        if (a.combinedAvg === null && b.combinedAvg === null) {
+          return a.schoolName.localeCompare(b.schoolName, 'id');
+        }
+        if (a.combinedAvg === null) return 1;
+        if (b.combinedAvg === null) return -1;
+        return b.combinedAvg - a.combinedAvg;
+      });
+  }, [data]);
 
   const metrics = useMemo(() => {
-    if (!data) return { total: 0, matDone: 0, binDone: 0, avgScore: '-' };
+    if (!data) {
+      return {
+        total: 0,
+        matDone: 0,
+        binDone: 0,
+        avgScore: '-',
+        matAvg: '-',
+        binAvg: '-',
+        highestAvg: '-',
+      };
+    }
     const total = data.participants.length;
     const matScores = data.participants
-      .map((p) => p.matematika.score)
+      .map((p) => (p.matematika.status === 'submitted' ? p.matematika.score : null))
       .filter((s): s is number => s !== null);
     const binScores = data.participants
-      .map((p) => p.bahasaIndonesia.score)
+      .map((p) => (p.bahasaIndonesia.status === 'submitted' ? p.bahasaIndonesia.score : null))
       .filter((s): s is number => s !== null);
     const allScores = [...matScores, ...binScores];
-    const avg =
-      allScores.length > 0
-        ? (allScores.reduce((a, b) => a + b, 0) / allScores.length).toFixed(1)
-        : '-';
+    const avgList = data.participants
+      .map(computeAverageScore)
+      .filter((s): s is number => s !== null);
+
+    const fmtAvg = (arr: number[]) =>
+      arr.length > 0 ? (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1) : '-';
+
     return {
       total,
       matDone: matScores.length,
       binDone: binScores.length,
-      avgScore: avg,
+      avgScore: fmtAvg(allScores),
+      matAvg: fmtAvg(matScores),
+      binAvg: fmtAvg(binScores),
+      highestAvg: avgList.length > 0 ? Math.max(...avgList).toFixed(1) : '-',
     };
   }, [data]);
 
@@ -327,7 +563,7 @@ export function AdminDashboard({
               Masuk Portal Admin
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Masukkan password admin untuk mengelola peserta, merilis kunci jawaban, dan mengunduh rekap nilai.
+              Masukkan password admin untuk mengelola peserta, melihat hasil, dan mengolah nilai ujian.
             </p>
           </div>
 
@@ -365,15 +601,6 @@ export function AdminDashboard({
               </div>
             </div>
 
-            {serverDefaultStatus && (
-              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-600 leading-relaxed">
-                Password bawaan awal:{' '}
-                <code className="font-mono font-semibold text-slate-900">admin123</code>. Setelah
-                masuk, silakan ubah di tab{' '}
-                <strong className="text-slate-800">Rilis Kunci &amp; Pengaturan</strong>.
-              </div>
-            )}
-
             {loginError && (
               <div className="px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
                 {loginError}
@@ -393,6 +620,12 @@ export function AdminDashboard({
     );
   }
 
+  const activeDetailSubject: AdminParticipantSubjectDetail | null = detailData
+    ? detailSubject === 'matematika'
+      ? detailData.matematika
+      : detailData.bahasaIndonesia
+    : null;
+
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Header & Top Actions */}
@@ -400,13 +633,30 @@ export function AdminDashboard({
         <div className="space-y-1">
           <p className="text-xs font-medium text-emerald-800">
             Dashboard Panitia · SMP Muhammadiyah Kembaran
+            {lastSyncedAt && (
+              <span className="text-slate-500 font-normal">
+                {' '}
+                · Tersinkron{' '}
+                <span className="font-mono tabular-nums">
+                  {new Date(lastSyncedAt).toLocaleTimeString('id-ID')}
+                </span>
+              </span>
+            )}
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
-            Pemantauan Tryout TKA SD 2026/2027
+            Pemantauan & Pengolahan Hasil Tryout TKA SD
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => handleDownloadCsv('all')}
+            className="h-10 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Rekap Gabungan CSV</span>
+          </button>
           <button
             type="button"
             onClick={() => handleDownloadCsv('matematika')}
@@ -425,7 +675,7 @@ export function AdminDashboard({
           </button>
           <button
             type="button"
-            onClick={fetchDashboard}
+            onClick={() => fetchDashboard(false)}
             disabled={loadingData}
             className="h-10 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
           >
@@ -435,25 +685,28 @@ export function AdminDashboard({
         </div>
       </div>
 
-      {isDefaultPassword && (
-        <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm text-amber-900">
-          <span>
-            Anda masih menggunakan password bawaan admin. Demi keamanan, segera ganti password di
-            menu pengaturan.
-          </span>
-          <button
-            type="button"
-            onClick={() => setTab('settings')}
-            className="text-xs font-semibold text-amber-900 underline underline-offset-2 self-start sm:self-auto shrink-0"
-          >
-            Ubah Password Sekarang
-          </button>
-        </div>
-      )}
-
       {dataError && (
         <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
           {dataError}
+        </div>
+      )}
+
+      {backendStatus && !backendStatus.persistent && (
+        <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            Server berjalan dengan penyimpanan sementara ({backendStatus.storage}). Agar data peserta
+            dari berbagai perangkat tersimpan permanen di Vercel, hubungkan database PostgreSQL
+            (misalnya Neon / Vercel Postgres) dengan variabel{' '}
+            <code className="font-mono text-xs bg-amber-100 px-1 py-0.5 rounded">
+              POSTGRES_URL
+            </code>{' '}
+            atau{' '}
+            <code className="font-mono text-xs bg-amber-100 px-1 py-0.5 rounded">
+              DATABASE_URL
+            </code>{' '}
+            di Environment Variables Vercel.
+          </p>
         </div>
       )}
 
@@ -486,7 +739,7 @@ export function AdminDashboard({
       </section>
 
       {/* Segmented Navigation Tabs */}
-      <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
         <button
           type="button"
           onClick={() => setTab('participants')}
@@ -497,6 +750,17 @@ export function AdminDashboard({
           }`}
         >
           Pemantauan Peserta
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('results')}
+          className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+            tab === 'results'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Olah Hasil & Peringkat
         </button>
         <button
           type="button"
@@ -522,10 +786,10 @@ export function AdminDashboard({
         </button>
       </div>
 
-      {/* Tab 1: Participants Table */}
+      {/* Tab 1: Live Participants Table */}
       {tab === 'participants' && (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -537,6 +801,22 @@ export function AdminDashboard({
                   className="h-10 pl-9 pr-3 w-64 sm:w-72 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-700"
                 />
               </div>
+
+              {schoolOptions.length > 0 && (
+                <select
+                  aria-label="Filter Asal Sekolah"
+                  value={schoolFilter}
+                  onChange={(e) => setSchoolFilter(e.target.value)}
+                  className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 focus:outline-none focus:border-emerald-700"
+                >
+                  <option value="all">Semua Sekolah</option>
+                  {schoolOptions.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              )}
 
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                 {(
@@ -564,7 +844,7 @@ export function AdminDashboard({
             </div>
 
             <span className="text-xs text-slate-500">
-              Peserta tercatat otomatis saat masuk ruang ujian
+              Data peserta tersinkron otomatis setiap 5 detik
             </span>
           </div>
 
@@ -576,7 +856,7 @@ export function AdminDashboard({
                   <th className="py-3 px-4">Nama Peserta & Asal Sekolah</th>
                   <th className="py-3 px-4">Sesi Matematika</th>
                   <th className="py-3 px-4">Sesi Bahasa Indonesia</th>
-                  <th className="py-3 px-4 text-right">Reset Sesi</th>
+                  <th className="py-3 px-4 text-right">Kelola & Detail</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
@@ -603,7 +883,16 @@ export function AdminDashboard({
                         {renderSubjectCell(p.bahasaIndonesia)}
                       </td>
                       <td className="py-3.5 px-4 align-top text-right">
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDetail(p)}
+                            disabled={loadingDetail}
+                            className="h-8 px-2.5 rounded border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-medium text-emerald-800 inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <FileSearch className="w-3 h-3" />
+                            <span>Detail</span>
+                          </button>
                           {p.matematika.status !== 'not_started' && (
                             <button
                               type="button"
@@ -628,10 +917,14 @@ export function AdminDashboard({
                               <span>B.Ind</span>
                             </button>
                           )}
-                          {p.matematika.status === 'not_started' &&
-                            p.bahasaIndonesia.status === 'not_started' && (
-                              <span className="text-xs text-slate-400">-</span>
-                            )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(p)}
+                            aria-label={`Hapus data ${p.fullName}`}
+                            className="h-8 px-2 rounded border border-red-200 bg-white hover:bg-red-50 text-xs text-red-700 inline-flex items-center justify-center"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -643,7 +936,226 @@ export function AdminDashboard({
         </section>
       )}
 
-      {/* Tab 2: Question Bank & Keys */}
+      {/* Tab 2: Olah Hasil & Peringkat */}
+      {tab === 'results' && (
+        <section className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-500">Rata-rata Matematika</p>
+              <p className="font-mono text-xl font-bold text-slate-900 tabular-nums">
+                {metrics.matAvg}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-500">Rata-rata B. Indonesia</p>
+              <p className="font-mono text-xl font-bold text-slate-900 tabular-nums">
+                {metrics.binAvg}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-500">Rata-rata Gabungan</p>
+              <p className="font-mono text-xl font-bold text-emerald-700 tabular-nums">
+                {metrics.avgScore}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-500">Rata-rata Tertinggi</p>
+              <p className="font-mono text-xl font-bold text-emerald-700 tabular-nums">
+                {metrics.highestAvg}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Peringkat & Rekap Nilai Peserta
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Urutkan hasil berdasarkan rata-rata atau mata pelajaran untuk pengolahan nilai akhir.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {schoolOptions.length > 0 && (
+                  <select
+                    aria-label="Filter Asal Sekolah"
+                    value={schoolFilter}
+                    onChange={(e) => setSchoolFilter(e.target.value)}
+                    className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 focus:outline-none focus:border-emerald-700"
+                  >
+                    <option value="all">Semua Sekolah</option>
+                    {schoolOptions.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <select
+                  aria-label="Urutkan Hasil"
+                  value={resultSortBy}
+                  onChange={(e) => setResultSortBy(e.target.value as ResultSortBy)}
+                  className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 focus:outline-none focus:border-emerald-700"
+                >
+                  <option value="avg_desc">Urutkan: Rata-Rata Tertinggi</option>
+                  <option value="mat_desc">Urutkan: Nilai Matematika</option>
+                  <option value="bin_desc">Urutkan: Nilai B. Indonesia</option>
+                  <option value="name_asc">Urutkan: Nama (A–Z)</option>
+                  <option value="school_asc">Urutkan: Sekolah (A–Z)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4 w-20">Peringkat</th>
+                    <th className="py-3 px-4">Nama Peserta & Asal Sekolah</th>
+                    <th className="py-3 px-4">Matematika</th>
+                    <th className="py-3 px-4">Bahasa Indonesia</th>
+                    <th className="py-3 px-4">Rata-Rata</th>
+                    <th className="py-3 px-4 text-right">Detail Jawaban</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-sm">
+                  {rankedResults.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
+                        Belum ada data nilai peserta yang tercatat.
+                      </td>
+                    </tr>
+                  ) : (
+                    rankedResults.map(({ participant: p, matScore, binScore, avgScore }, idx) => (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-4 font-mono text-xs font-bold text-slate-700 tabular-nums align-top">
+                          {avgScore !== null &&
+                          (resultSortBy === 'avg_desc' ||
+                            resultSortBy === 'mat_desc' ||
+                            resultSortBy === 'bin_desc')
+                            ? `#${idx + 1}`
+                            : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 align-top">
+                          <div className="font-medium text-slate-900">{p.fullName}</div>
+                          <div className="text-xs text-slate-500">
+                            {p.schoolName || '-'} ·{' '}
+                            <span className="font-mono tabular-nums">{p.participantNo}</span>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 align-top font-mono text-xs tabular-nums">
+                          {matScore !== null ? (
+                            <span className="text-slate-900 font-semibold">
+                              {matScore.toFixed(1)}{' '}
+                              <span className="text-slate-500 font-normal">
+                                ({p.matematika.correctCount ?? 0}B/{p.matematika.wrongCount ?? 0}S)
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="font-sans text-slate-400">
+                              {p.matematika.status === 'in_progress'
+                                ? `Sedang (${p.matematika.answeredCount}/${p.matematika.totalQuestions})`
+                                : 'Belum selesai'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 align-top font-mono text-xs tabular-nums">
+                          {binScore !== null ? (
+                            <span className="text-slate-900 font-semibold">
+                              {binScore.toFixed(1)}{' '}
+                              <span className="text-slate-500 font-normal">
+                                ({p.bahasaIndonesia.correctCount ?? 0}B/
+                                {p.bahasaIndonesia.wrongCount ?? 0}S)
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="font-sans text-slate-400">
+                              {p.bahasaIndonesia.status === 'in_progress'
+                                ? `Sedang (${p.bahasaIndonesia.answeredCount}/${p.bahasaIndonesia.totalQuestions})`
+                                : 'Belum selesai'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 align-top font-mono text-sm font-bold text-emerald-800 tabular-nums">
+                          {avgScore !== null ? avgScore.toFixed(1) : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 align-top text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDetail(p)}
+                            disabled={loadingDetail}
+                            className="h-8 px-3 rounded border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <FileSearch className="w-3.5 h-3.5" />
+                            <span>Lihat Jawaban</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Per-School Aggregation */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Rekap Rata-Rata per Asal Sekolah
+              </h2>
+              <p className="text-xs text-slate-500">
+                Perbandingan capaian peserta berdasarkan sekolah asal.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4">Asal Sekolah</th>
+                    <th className="py-3 px-4">Jumlah Peserta</th>
+                    <th className="py-3 px-4">Rata-Rata Matematika</th>
+                    <th className="py-3 px-4">Rata-Rata B. Indonesia</th>
+                    <th className="py-3 px-4">Rata-Rata Sekolah</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-sm">
+                  {schoolSummary.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-sm text-slate-500">
+                        Belum ada data sekolah yang tercatat.
+                      </td>
+                    </tr>
+                  ) : (
+                    schoolSummary.map((row) => (
+                      <tr key={row.schoolName} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-4 font-medium text-slate-900">{row.schoolName}</td>
+                        <td className="py-3.5 px-4 font-mono text-xs text-slate-700 tabular-nums">
+                          {row.participantCount} siswa
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-xs text-slate-800 tabular-nums">
+                          {row.matAvg !== null ? `${row.matAvg.toFixed(1)} (${row.matScores.length})` : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-xs text-slate-800 tabular-nums">
+                          {row.binAvg !== null ? `${row.binAvg.toFixed(1)} (${row.binScores.length})` : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-sm font-bold text-emerald-800 tabular-nums">
+                          {row.combinedAvg !== null ? row.combinedAvg.toFixed(1) : '-'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Tab 3: Question Bank & Keys */}
       {tab === 'questions' && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
@@ -705,7 +1217,7 @@ export function AdminDashboard({
         </section>
       )}
 
-      {/* Tab 3: Release Keys & Duration Settings */}
+      {/* Tab 4: Release Keys & Duration Settings */}
       {tab === 'settings' && data && (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
@@ -841,7 +1353,7 @@ export function AdminDashboard({
                   Ubah Password Admin
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Ganti password login Portal Admin panitia. Gunakan minimal 6 karakter yang mudah diingat panitia tetapi aman.
+                  Ganti password login Portal Admin panitia (minimal 6 karakter).
                 </p>
               </div>
               <button
@@ -934,6 +1446,152 @@ export function AdminDashboard({
         </section>
       )}
 
+      {/* Participant Detail Answers Modal */}
+      {detailData && activeDetailSubject && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-200 flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs font-mono text-slate-500 tabular-nums">
+                  {detailData.participant.participantNo} · {detailData.participant.schoolName || '-'}
+                </p>
+                <h3 className="font-display text-xl font-bold text-slate-900">
+                  Detail Hasil: {detailData.participant.fullName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailData(null)}
+                aria-label="Tutup detail hasil"
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-5 pt-4 pb-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setDetailSubject('matematika')}
+                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    detailSubject === 'matematika'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Matematika
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailSubject('bahasa-indonesia')}
+                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    detailSubject === 'bahasa-indonesia'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Bahasa Indonesia
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
+                {activeDetailSubject.status === 'submitted' ? (
+                  <>
+                    <span className="text-slate-600">
+                      Nilai:{' '}
+                      <strong className="text-emerald-800 text-sm">
+                        {activeDetailSubject.score?.toFixed(1) ?? '-'}
+                      </strong>
+                    </span>
+                    <span className="text-emerald-700">
+                      Benar: <strong>{activeDetailSubject.correctCount ?? 0}</strong>
+                    </span>
+                    <span className="text-red-700">
+                      Salah: <strong>{activeDetailSubject.wrongCount ?? 0}</strong>
+                    </span>
+                    <span className="text-slate-500">
+                      Kosong: <strong>{activeDetailSubject.blankCount ?? 0}</strong>
+                    </span>
+                    <span className="text-slate-500 font-sans">
+                      Durasi:{' '}
+                      {formatDurationMinutes(
+                        activeDetailSubject.startedAt,
+                        activeDetailSubject.submittedAt
+                      )}
+                    </span>
+                  </>
+                ) : activeDetailSubject.status === 'in_progress' ? (
+                  <span className="text-amber-700 font-sans font-medium">
+                    Sedang mengerjakan ({activeDetailSubject.answeredCount}/
+                    {activeDetailSubject.totalQuestions} terjawab)
+                  </span>
+                ) : (
+                  <span className="text-slate-500 font-sans">Belum memulai sesi ini</span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              {activeDetailSubject.status === 'not_started' ? (
+                <p className="py-10 text-center text-sm text-slate-500">
+                  Peserta belum memulai sesi {activeDetailSubject.title}.
+                </p>
+              ) : (
+                activeDetailSubject.items.map((item) => (
+                  <div
+                    key={item.id}
+                    className="border border-slate-200 rounded-lg p-4 space-y-2 text-sm"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                        No. {item.number} · {item.questionType}
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          item.isBlank
+                            ? 'text-slate-500'
+                            : item.isCorrect
+                              ? 'text-emerald-700'
+                              : 'text-red-700'
+                        }`}
+                      >
+                        {item.isBlank ? 'Kosong' : item.isCorrect ? 'Benar' : 'Salah'}
+                      </span>
+                    </div>
+                    <p className="text-slate-800 whitespace-pre-line leading-relaxed text-xs sm:text-sm">
+                      {item.prompt}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                      <div className="bg-slate-50 border border-slate-200 rounded px-3 py-2">
+                        <span className="text-slate-500 block">Jawaban Peserta:</span>
+                        <strong className="text-slate-900">
+                          {formatParticipantAnswer(item.questionType, item.userAnswer, item.options)}
+                        </strong>
+                      </div>
+                      <div className="bg-emerald-50/60 border border-emerald-200 rounded px-3 py-2">
+                        <span className="text-emerald-800 block">Kunci Jawaban:</span>
+                        <strong className="text-emerald-950">
+                          {formatParticipantAnswer(
+                            item.questionType,
+                            item.correctAnswer,
+                            item.options
+                          )}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Reset Session Confirmation Modal */}
       {resetTarget && (
         <div
@@ -968,6 +1626,45 @@ export function AdminDashboard({
                 className="h-10 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold"
               >
                 Ya, Reset Sesi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Participant Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+            <h3 className="font-display text-lg font-bold text-slate-900">
+              Hapus Data Peserta?
+            </h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Seluruh data dan hasil ujian milik{' '}
+              <strong className="text-slate-900">{deleteTarget.fullName}</strong> (
+              <span className="font-mono">{deleteTarget.participantNo}</span>) akan dihapus permanen
+              dari sistem.
+            </p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={deletingParticipant}
+                onClick={() => setDeleteTarget(null)}
+                className="h-10 px-4 rounded-lg border border-slate-300 text-sm font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingParticipant}
+                onClick={handleDeleteParticipant}
+                className="h-10 px-4 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-semibold"
+              >
+                {deletingParticipant ? 'Menghapus...' : 'Ya, Hapus Permanen'}
               </button>
             </div>
           </div>

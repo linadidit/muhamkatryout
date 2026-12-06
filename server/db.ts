@@ -2,16 +2,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const dataDir = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
-}
-
+const defaultDbPath = path.resolve(process.cwd(), 'data', 'muhamka-tka.db');
 const dbPath = process.env.DB_PATH
   ? path.resolve(process.cwd(), process.env.DB_PATH)
-  : path.join(dataDir, 'muhamka-tka.db');
+  : defaultDbPath;
+
+const dbDir = path.dirname(dbPath);
+if (!fs.existsSync(dbDir)) {
+  fs.mkdirSync(dbDir, { recursive: true });
+}
 
 export const db = new DatabaseSync(dbPath);
+
+export function closeDatabase(): void {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    db.close();
+  } catch {
+    // ignore if already closed
+  }
+}
 
 export function initDatabase(): void {
   db.exec(`

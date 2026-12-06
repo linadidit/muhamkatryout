@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { db, initDatabase } from './server/db.ts';
+import { closeDatabase, db, initDatabase } from './server/db.ts';
 import { hashSha256, seedDatabase } from './server/seed.ts';
 
 type SubjectId = 'matematika' | 'bahasa-indonesia';
@@ -298,6 +298,7 @@ async function startServer(): Promise<void> {
   seedDatabase();
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   // Health endpoint
@@ -1125,9 +1126,23 @@ async function startServer(): Promise<void> {
   }
 
   const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     console.log(`MUHAMKA Tryout TKA SD server running on http://0.0.0.0:${port}`);
   });
+
+  const shutdown = () => {
+    server.close(() => {
+      closeDatabase();
+      process.exit(0);
+    });
+    setTimeout(() => {
+      closeDatabase();
+      process.exit(1);
+    }, 5000).unref();
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

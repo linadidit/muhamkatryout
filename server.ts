@@ -616,12 +616,28 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const now = Date.now();
     const session = db.prepare(`
       SELECT * FROM exam_sessions WHERE participant_id = ? AND subject = ?
     `).get(p.id, subject) as ExamSessionRow | undefined;
 
     if (!session || session.submitted_at !== null) {
       res.status(409).json({ error: 'Sesi tidak aktif.' });
+      return;
+    }
+
+    if (now > session.ends_at + 15_000) {
+      gradeAndFinalizeSession(session);
+      res.status(409).json({ error: 'Waktu ujian telah habis.' });
+      return;
+    }
+
+    const q = db.prepare(`
+      SELECT id FROM questions WHERE id = ? AND subject = ? AND active = 1
+    `).get(questionId, subject) as { id: string } | undefined;
+
+    if (!q) {
+      res.status(404).json({ error: 'Soal tidak ditemukan.' });
       return;
     }
 
@@ -635,7 +651,7 @@ async function startServer(): Promise<void> {
       `).run(session.id, questionId);
     }
 
-    res.json({ ok: true, flagged });
+    res.json({ ok: true, flagged, savedAt: now });
   });
 
   app.post('/api/exam/submit', requireParticipant, (req: AuthenticatedRequest, res) => {

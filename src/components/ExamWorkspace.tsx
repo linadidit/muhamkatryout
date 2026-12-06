@@ -74,6 +74,7 @@ export function ExamWorkspace({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [syncState, setSyncState] = useState<SyncState>('saved');
   const [pendingQueue, setPendingQueue] = useState<Record<string, unknown>>({});
+  const [pendingFlagQueue, setPendingFlagQueue] = useState<Record<string, boolean>>({});
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -116,7 +117,7 @@ export function ExamWorkspace({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      // Flush any queued pending answers before submitting
+      // Flush any queued pending answers & flags before submitting
       const entries = Object.entries(pendingQueue);
       for (const [questionId, answer] of entries) {
         await apiRequest('/api/exam/answer', {
@@ -126,6 +127,16 @@ export function ExamWorkspace({
         });
       }
       setPendingQueue({});
+
+      const flagEntries = Object.entries(pendingFlagQueue);
+      for (const [questionId, isFlagged] of flagEntries) {
+        await apiRequest('/api/exam/flag', {
+          method: 'PUT',
+          token,
+          body: { subject, questionId, flagged: isFlagged },
+        });
+      }
+      setPendingFlagQueue({});
 
       await apiRequest('/api/exam/submit', {
         method: 'POST',
@@ -138,7 +149,7 @@ export function ExamWorkspace({
     } finally {
       setSubmitting(false);
     }
-  }, [submitting, pendingQueue, token, subject, onSubmitted]);
+  }, [submitting, pendingQueue, pendingFlagQueue, token, subject, onSubmitted]);
 
   // Countdown tick based on server offset
   useEffect(() => {
@@ -160,10 +171,12 @@ export function ExamWorkspace({
 
   const flushPendingQueue = useCallback(async () => {
     const entries = Object.entries(pendingQueue);
-    if (entries.length === 0) return;
+    const flagEntries = Object.entries(pendingFlagQueue);
+    if (entries.length === 0 && flagEntries.length === 0) return;
 
     setSyncState('saving');
     const stillPending: Record<string, unknown> = {};
+    const stillPendingFlags: Record<string, boolean> = {};
     let hadError = false;
 
     for (const [questionId, answer] of entries) {
@@ -179,9 +192,23 @@ export function ExamWorkspace({
       }
     }
 
+    for (const [questionId, isFlagged] of flagEntries) {
+      try {
+        await apiRequest('/api/exam/flag', {
+          method: 'PUT',
+          token,
+          body: { subject, questionId, flagged: isFlagged },
+        });
+      } catch {
+        stillPendingFlags[questionId] = isFlagged;
+        hadError = true;
+      }
+    }
+
     setPendingQueue(stillPending);
+    setPendingFlagQueue(stillPendingFlags);
     setSyncState(hadError ? 'pending' : 'saved');
-  }, [pendingQueue, subject, token]);
+  }, [pendingQueue, pendingFlagQueue, subject, token]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -230,14 +257,35 @@ export function ExamWorkspace({
       else copy.delete(questionId);
       return copy;
     });
+    setSyncState('saving');
     try {
       await apiRequest('/api/exam/flag', {
         method: 'PUT',
         token,
         body: { subject, questionId, flagged: nextFlagged },
       });
+      setPendingFlagQueue((prev) => {
+        if (!(questionId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[questionId];
+        return copy;
+      });
+      setSyncState(Object.keys(pendingQueue).length > 0 ? 'pending' : 'saved');
     } catch {
-      // Keep local flag state even if offline
+      setPendingFlagQueue((prev) => ({ ...prev, [questionId]: nextFlagged }));
+      setSyncState('pending');
+    }
+  };
+
+  const jumpToNextFlagged = () => {
+    if (!examData || flagged.size === 0) return;
+    const qs = examData.questions;
+    for (let offset = 1; offset <= qs.length; offset++) {
+      const idx = (currentIndex + offset) % qs.length;
+      if (flagged.has(qs[idx].id)) {
+        setCurrentIndex(idx);
+        return;
+      }
     }
   };
 
@@ -295,7 +343,7 @@ export function ExamWorkspace({
   const currentAnswer = currentQ ? answers[currentQ.id] : undefined;
   const isCriticalTime = remainingMs <= 180_000;
   const isWarningTime = !isCriticalTime && remainingMs <= 600_000;
-  const pendingCount = Object.keys(pendingQueue).length;
+  const pendingCount = Object.keys(pendingQueue).length + Object.keys(pendingFlagQueue).length;
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -355,13 +403,14 @@ export function ExamWorkspace({
               <button
                 type="button"
                 onClick={() => toggleFlag(currentQ.id)}
+                aria-pressed={flagged.has(currentQ.id)}
                 className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                   flagged.has(currentQ.id)
-                    ? 'bg-amber-50 border-amber-300 text-amber-800'
+                    ? 'bg-amber-500 border-amber-600 text-white hover:bg-amber-600'
                     : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <Flag className="w-3.5 h-3.5" />
+                <Flag className={`w-3.5 h-3.5 ${flagged.has(currentQ.id) ? 'fill-current' : ''}`} />
                 <span>{flagged.has(currentQ.id) ? 'Ditandai Ragu-ragu' : 'Tandai Ragu-ragu'}</span>
               </button>
             </div>
@@ -515,7 +564,7 @@ export function ExamWorkspace({
 
             {/* Bottom Navigation Controls */}
             <div className="pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={currentIndex === 0}
@@ -524,6 +573,20 @@ export function ExamWorkspace({
                 >
                   <ChevronLeft className="w-4 h-4" />
                   <span>Sebelumnya</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => toggleFlag(currentQ.id)}
+                  aria-pressed={flagged.has(currentQ.id)}
+                  className={`h-10 px-3.5 rounded-lg border text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    flagged.has(currentQ.id)
+                      ? 'bg-amber-500 border-amber-600 text-white hover:bg-amber-600'
+                      : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                  }`}
+                >
+                  <Flag className={`w-4 h-4 ${flagged.has(currentQ.id) ? 'fill-current' : ''}`} />
+                  <span>Ragu-ragu</span>
                 </button>
 
                 {isAnswered(currentQ, currentAnswer) && (
@@ -618,42 +681,74 @@ export function ExamWorkspace({
                 const isActive = idx === currentIndex;
 
                 let cellClass = 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50';
-                if (isFlagged) {
-                  cellClass = 'bg-amber-50 border-amber-400 text-amber-900';
+                if (isFlagged && answered) {
+                  cellClass = 'bg-amber-500 border-amber-600 text-white hover:bg-amber-600';
+                } else if (isFlagged) {
+                  cellClass = 'bg-amber-100 border-amber-400 text-amber-950 hover:bg-amber-200';
                 } else if (answered) {
-                  cellClass = 'bg-emerald-700 border-emerald-700 text-white';
+                  cellClass = 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800';
                 }
+
+                const statusText = `${isFlagged ? 'Ragu-ragu' : ''}${isFlagged && answered ? ', ' : ''}${
+                  answered ? 'Terjawab' : isFlagged ? 'Belum dijawab' : 'Kosong'
+                }`;
 
                 return (
                   <button
                     key={q.id}
                     type="button"
                     onClick={() => setCurrentIndex(idx)}
-                    aria-label={`Buka soal nomor ${q.number}`}
-                    className={`h-10 rounded-lg border font-mono text-sm font-semibold tabular-nums transition-colors ${cellClass} ${
+                    aria-label={`Buka soal nomor ${q.number} (${statusText})`}
+                    title={`No. ${q.number} · ${statusText}`}
+                    className={`relative h-10 rounded-lg border font-mono text-sm font-semibold tabular-nums transition-colors ${cellClass} ${
                       isActive ? 'ring-2 ring-slate-900 ring-offset-1' : ''
                     }`}
                   >
                     {q.number}
+                    {isFlagged && (
+                      <Flag
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 fill-current absolute top-1 right-1"
+                      />
+                    )}
+                    {isFlagged && answered && (
+                      <Check
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 stroke-[3] absolute bottom-1 right-1"
+                      />
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            {/* Compact Legend */}
-            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded bg-emerald-700 inline-block" />
-                <span>Terjawab ({stats.answered})</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded bg-amber-100 border border-amber-400 inline-block" />
-                <span>Ragu ({stats.flagged})</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded bg-white border border-slate-300 inline-block" />
-                <span>Kosong ({stats.unanswered})</span>
-              </span>
+            {/* Compact Legend & Quick Jump to Flagged */}
+            <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded bg-emerald-700 inline-block" />
+                  <span>Terjawab ({stats.answered})</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded bg-amber-500 inline-block" />
+                  <span>Ragu ({stats.flagged})</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded bg-white border border-slate-300 inline-block" />
+                  <span>Kosong ({stats.unanswered})</span>
+                </span>
+              </div>
+
+              {stats.flagged > 0 && (
+                <button
+                  type="button"
+                  onClick={jumpToNextFlagged}
+                  className="w-full h-9 px-3 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Flag className="w-3.5 h-3.5 fill-current" />
+                  <span>Lompat ke Soal Ragu-ragu ({stats.flagged})</span>
+                </button>
+              )}
             </div>
 
             <button
@@ -705,12 +800,37 @@ export function ExamWorkspace({
               </div>
             </div>
 
-            {stats.unanswered > 0 && (
-              <div className="flex items-start gap-2.5 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>
-                  Masih ada {stats.unanswered} soal belum dijawab. Setelah dikumpulkan, jawaban tidak dapat diubah lagi.
-                </span>
+            {(stats.unanswered > 0 || stats.flagged > 0) && (
+              <div className="space-y-2">
+                {stats.flagged > 0 && (
+                  <div className="flex items-start justify-between gap-2.5 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                    <div className="flex items-start gap-2">
+                      <Flag className="w-4 h-4 shrink-0 mt-0.5 fill-current" />
+                      <span>
+                        Masih ada {stats.flagged} soal ditandai ragu-ragu.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSubmitConfirm(false);
+                        jumpToNextFlagged();
+                      }}
+                      className="text-xs font-semibold text-amber-900 underline underline-offset-2 whitespace-nowrap shrink-0"
+                    >
+                      Tinjau Soal
+                    </button>
+                  </div>
+                )}
+
+                {stats.unanswered > 0 && (
+                  <div className="flex items-start gap-2.5 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Masih ada {stats.unanswered} soal belum dijawab. Setelah dikumpulkan, jawaban tidak dapat diubah lagi.
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 

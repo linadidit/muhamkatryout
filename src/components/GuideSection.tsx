@@ -14,10 +14,10 @@ export function GuideSection({ onBack }: { onBack: () => void }) {
       <section className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
         <div className="p-6 space-y-2">
           <h2 className="font-display text-lg font-semibold text-slate-900">
-            01. Akses & Autentikasi Peserta
+            01. Akses Peserta ke Ruang Ujian
           </h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Peserta masuk menggunakan Nomor Peserta dan Kode Akses yang dibagikan oleh panitia (tanpa memerlukan akun email/Gmail). Pastikan identitas nama dan asal sekolah pada halaman sesi sudah sesuai.
+            Peserta langsung masuk ke ruang ujian dengan mengisi Nama Peserta dan Nama Sekolah pada halaman beranda (tanpa kode akses atau akun email). Data peserta dan hasil pengerjaan otomatis tersimpan dan hanya dapat dipantau oleh panitia melalui Portal Admin.
           </p>
         </div>
 

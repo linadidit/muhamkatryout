@@ -38,16 +38,18 @@ export function SubjectDashboard({
       {/* Participant Identity Header */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs font-medium text-emerald-800">Profil Peserta Terverifikasi</p>
+          <p className="text-xs font-medium text-emerald-800">Peserta Ruang Ujian</p>
           <h1 className="font-display text-2xl font-bold text-slate-900">
             {participant.fullName}
           </h1>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
-            <span className="font-mono tabular-nums text-slate-800 font-medium">
-              {participant.participantNo}
+            <span className="text-slate-800 font-medium">
+              {participant.schoolName || 'SD/MI Peserta'}
             </span>
             <span aria-hidden="true">·</span>
-            <span>{participant.schoolName || 'SD/MI Peserta'}</span>
+            <span className="font-mono tabular-nums text-xs text-slate-500">
+              ID: {participant.participantNo}
+            </span>
           </div>
         </div>
 

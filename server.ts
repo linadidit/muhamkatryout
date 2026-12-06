@@ -277,43 +277,71 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, serverTime: Date.now() });
   });
 
-  // Participant Login
+  // Participant Entry (Nama Peserta & Nama Sekolah -> Auto-register / Resume)
   app.post('/api/login', (req, res) => {
-    const participantNo = typeof req.body?.participantNo === 'string'
-      ? req.body.participantNo.trim().toUpperCase()
-      : '';
-    const accessCode = typeof req.body?.accessCode === 'string'
-      ? req.body.accessCode.trim()
-      : '';
+    const normalizeText = (val: unknown) =>
+      typeof val === 'string' ? val.replace(/\s+/g, ' ').trim() : '';
 
-    if (!participantNo || !accessCode) {
-      res.status(400).json({ error: 'Nomor peserta dan kode akses wajib diisi.' });
+    const fullName = normalizeText(req.body?.fullName);
+    const schoolName = normalizeText(req.body?.schoolName);
+
+    if (fullName.length < 2 || schoolName.length < 2) {
+      res.status(400).json({ error: 'Nama peserta dan nama sekolah wajib diisi (minimal 2 karakter).' });
       return;
     }
 
-    const participant = db.prepare(`
-      SELECT * FROM participants WHERE UPPER(participant_no) = ? AND active = 1
-    `).get(participantNo) as ParticipantRow | undefined;
+    if (fullName.length > 120 || schoolName.length > 120) {
+      res.status(400).json({ error: 'Nama peserta atau nama sekolah maksimal 120 karakter.' });
+      return;
+    }
+
+    let participant = db
+      .prepare(
+        `
+      SELECT * FROM participants
+      WHERE LOWER(TRIM(full_name)) = LOWER(?) AND LOWER(TRIM(school_name)) = LOWER(?) AND active = 1
+      ORDER BY id ASC
+      LIMIT 1
+    `
+      )
+      .get(fullName, schoolName) as ParticipantRow | undefined;
 
     if (!participant) {
-      res.status(401).json({ error: 'Nomor peserta atau kode akses tidak sesuai.' });
-      return;
-    }
+      const tempNo = `TMP-${crypto.randomBytes(6).toString('hex')}`;
+      const randomHash = hashSha256(crypto.randomBytes(16).toString('hex'));
+      const info = db
+        .prepare(
+          `
+        INSERT INTO participants(participant_no, full_name, school_name, access_code_hash, active)
+        VALUES (?, ?, ?, ?, 1)
+      `
+        )
+        .run(tempNo, fullName, schoolName, randomHash);
 
-    const candidateHash = hashSha256(accessCode);
-    if (!timingSafeHexEqual(candidateHash, participant.access_code_hash)) {
-      res.status(401).json({ error: 'Nomor peserta atau kode akses tidak sesuai.' });
-      return;
+      const newId = Number(info.lastInsertRowid);
+      const assignedNo = `TKA-${String(newId).padStart(4, '0')}`;
+      db.prepare(`UPDATE participants SET participant_no = ? WHERE id = ?`).run(assignedNo, newId);
+
+      participant = {
+        id: newId,
+        participant_no: assignedNo,
+        full_name: fullName,
+        school_name: schoolName,
+        access_code_hash: randomHash,
+        active: 1,
+      };
     }
 
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = hashSha256(rawToken);
     const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
 
-    db.prepare(`
+    db.prepare(
+      `
       INSERT INTO auth_tokens(token_hash, participant_id, expires_at)
       VALUES (?, ?, ?)
-    `).run(tokenHash, participant.id, expiresAt);
+    `
+    ).run(tokenHash, participant.id, expiresAt);
 
     res.json({
       token: rawToken,
@@ -910,39 +938,6 @@ async function startServer(): Promise<void> {
         questionCounts: { matematika: matCount, bahasaIndonesia: binCount },
       },
       serverNow: now,
-    });
-  });
-
-  app.post('/api/admin/participants', requireAdmin, (req, res) => {
-    const participantNo = typeof req.body?.participantNo === 'string'
-      ? req.body.participantNo.trim().toUpperCase()
-      : '';
-    const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
-    const schoolName = typeof req.body?.schoolName === 'string' ? req.body.schoolName.trim() : '';
-    const accessCode = typeof req.body?.accessCode === 'string' ? req.body.accessCode.trim() : '';
-
-    if (!participantNo || !fullName || accessCode.length < 4) {
-      res.status(400).json({ error: 'Nomor peserta, nama lengkap, dan kode akses (min 4 karakter) wajib diisi.' });
-      return;
-    }
-
-    const exists = db.prepare('SELECT id FROM participants WHERE UPPER(participant_no) = ?').get(participantNo);
-    if (exists) {
-      res.status(409).json({ error: 'Nomor peserta sudah terdaftar.' });
-      return;
-    }
-
-    const hash = hashSha256(accessCode);
-    const info = db.prepare(`
-      INSERT INTO participants(participant_no, full_name, school_name, access_code_hash, active)
-      VALUES (?, ?, ?, ?, 1)
-    `).run(participantNo, fullName, schoolName, hash);
-
-    res.status(201).json({
-      id: Number(info.lastInsertRowid),
-      participantNo,
-      fullName,
-      schoolName,
     });
   });
 

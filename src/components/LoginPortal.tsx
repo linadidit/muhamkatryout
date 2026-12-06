@@ -9,8 +9,8 @@ interface LoginPortalProps {
 }
 
 export function LoginPortal({ onLoginSuccess, onOpenAdmin }: LoginPortalProps) {
-  const [participantNo, setParticipantNo] = useState('');
-  const [accessCode, setAccessCode] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [schoolName, setSchoolName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [heroFailed, setHeroFailed] = useState(false);
@@ -20,10 +20,10 @@ export function LoginPortal({ onLoginSuccess, onOpenAdmin }: LoginPortalProps) {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await cbtService.loginParticipant(participantNo, accessCode);
+      const res = await cbtService.loginParticipant(fullName, schoolName);
       onLoginSuccess(res.token, res.participant);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');
+      setError(err instanceof Error ? err.message : 'Gagal masuk ke ruang ujian.');
     } finally {
       setSubmitting(false);
     }
@@ -44,46 +44,50 @@ export function LoginPortal({ onLoginSuccess, onOpenAdmin }: LoginPortalProps) {
                 Tryout Tes Kemampuan Akademik SD/MI
               </h1>
               <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
-                Masuk menggunakan nomor peserta dan kode akses dari panitia untuk mengerjakan sesi Matematika dan Bahasa Indonesia.
+                Masukkan nama peserta dan nama sekolah untuk langsung masuk ke ruang ujian Matematika dan Bahasa Indonesia.
               </p>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label
-                  htmlFor="participantNo"
+                  htmlFor="fullName"
                   className="block text-sm font-medium text-slate-800 mb-1.5"
                 >
-                  Nomor Peserta
+                  Nama Peserta
                 </label>
                 <input
-                  id="participantNo"
+                  id="fullName"
                   type="text"
-                  autoComplete="username"
+                  autoComplete="name"
                   required
-                  value={participantNo}
-                  onChange={(e) => setParticipantNo(e.target.value)}
-                  placeholder="Masukkan nomor peserta"
-                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-900 font-mono text-sm placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
+                  minLength={2}
+                  maxLength={120}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Masukkan nama lengkap peserta"
+                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
                 />
               </div>
 
               <div>
                 <label
-                  htmlFor="accessCode"
+                  htmlFor="schoolName"
                   className="block text-sm font-medium text-slate-800 mb-1.5"
                 >
-                  Kode Akses
+                  Nama Sekolah
                 </label>
                 <input
-                  id="accessCode"
-                  type="password"
-                  autoComplete="current-password"
+                  id="schoolName"
+                  type="text"
+                  autoComplete="organization"
                   required
-                  value={accessCode}
-                  onChange={(e) => setAccessCode(e.target.value)}
-                  placeholder="Masukkan kode akses peserta"
-                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-900 font-mono text-sm placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
+                  minLength={2}
+                  maxLength={120}
+                  value={schoolName}
+                  onChange={(e) => setSchoolName(e.target.value)}
+                  placeholder="Contoh: SDN 1 Kembaran"
+                  className="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
                 />
               </div>
 
@@ -102,7 +106,7 @@ export function LoginPortal({ onLoginSuccess, onOpenAdmin }: LoginPortalProps) {
                   disabled={submitting}
                   className="h-11 px-6 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <span>{submitting ? 'Memeriksa...' : 'Masuk ke Ruang Ujian'}</span>
+                  <span>{submitting ? 'Memproses...' : 'Masuk ke Ruang Ujian'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
@@ -110,7 +114,7 @@ export function LoginPortal({ onLoginSuccess, onOpenAdmin }: LoginPortalProps) {
           </div>
 
           <div className="mt-8 pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-            <span>Gunakan nomor peserta dan kode akses resmi dari panitia ujian.</span>
+            <span>Data peserta tercatat otomatis dan hanya dapat diakses oleh panitia.</span>
             <button
               type="button"
               onClick={onOpenAdmin}

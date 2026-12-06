@@ -7,7 +7,6 @@ import {
   EyeOff,
   KeyRound,
   Lock,
-  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -85,15 +84,6 @@ export function AdminDashboard({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-
-  // Add Participant modal state
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [newNo, setNewNo] = useState('');
-  const [newName, setNewName] = useState('');
-  const [newSchool, setNewSchool] = useState('');
-  const [newCode, setNewCode] = useState('');
-  const [addError, setAddError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
 
   // Reset confirmation
   const [resetTarget, setResetTarget] = useState<{
@@ -272,35 +262,6 @@ export function AdminDashboard({
       await cbtService.downloadExportCsv(adminToken, subject);
     } catch (err) {
       handleAdminApiError(err, 'Gagal ekspor CSV.');
-    }
-  };
-
-  const handleAddParticipant = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!adminToken) return;
-    setAddError(null);
-    setAdding(true);
-    try {
-      await cbtService.addParticipant(adminToken, {
-        participantNo: newNo,
-        fullName: newName,
-        schoolName: newSchool,
-        accessCode: newCode,
-      });
-      setShowAddModal(false);
-      setNewNo('');
-      setNewName('');
-      setNewSchool('');
-      setNewCode('');
-      await fetchDashboard();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onClearToken();
-        return;
-      }
-      setAddError(err instanceof Error ? err.message : 'Gagal menambah peserta.');
-    } finally {
-      setAdding(false);
     }
   };
 
@@ -499,7 +460,7 @@ export function AdminDashboard({
       {/* 4 Summary Metrics */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
-          <p className="text-xs text-slate-500">Total Peserta Terdaftar</p>
+          <p className="text-xs text-slate-500">Total Peserta Masuk</p>
           <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
             {metrics.total}
           </p>
@@ -572,7 +533,7 @@ export function AdminDashboard({
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nomor, nama, atau sekolah..."
+                  placeholder="Cari nama, sekolah, atau ID..."
                   className="h-10 pl-9 pr-3 w-64 sm:w-72 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-700"
                 />
               </div>
@@ -602,22 +563,17 @@ export function AdminDashboard({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              className="h-10 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap self-start lg:self-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Tambah Peserta</span>
-            </button>
+            <span className="text-xs text-slate-500">
+              Peserta tercatat otomatis saat masuk ruang ujian
+            </span>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-4">No. Peserta</th>
-                  <th className="py-3 px-4">Nama & Asal Sekolah</th>
+                  <th className="py-3 px-4">ID Peserta</th>
+                  <th className="py-3 px-4">Nama Peserta & Asal Sekolah</th>
                   <th className="py-3 px-4">Sesi Matematika</th>
                   <th className="py-3 px-4">Sesi Bahasa Indonesia</th>
                   <th className="py-3 px-4 text-right">Reset Sesi</th>
@@ -627,7 +583,9 @@ export function AdminDashboard({
                 {filteredParticipants.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-10 text-center text-sm text-slate-500">
-                      Tidak ada peserta yang sesuai filter pencarian.
+                      {data && data.participants.length === 0
+                        ? 'Belum ada peserta yang masuk ke ruang ujian.'
+                        : 'Tidak ada peserta yang sesuai filter pencarian.'}
                     </td>
                   </tr>
                 ) : (
@@ -974,104 +932,6 @@ export function AdminDashboard({
             </form>
           </div>
         </section>
-      )}
-
-      {/* Add Participant Modal */}
-      {showAddModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-5">
-            <div className="space-y-1">
-              <h3 className="font-display text-lg font-bold text-slate-900">
-                Tambah Peserta Tryout
-              </h3>
-              <p className="text-xs text-slate-500">
-                Buat nomor peserta dan kode akses untuk login peserta ujian.
-              </p>
-            </div>
-
-            <form onSubmit={handleAddParticipant} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Nomor Peserta
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newNo}
-                  onChange={(e) => setNewNo(e.target.value)}
-                  placeholder="Contoh: 2026006"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Nama Lengkap
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Nama siswa"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Asal Sekolah SD/MI
-                </label>
-                <input
-                  type="text"
-                  value={newSchool}
-                  onChange={(e) => setNewSchool(e.target.value)}
-                  placeholder="Contoh: SDN 1 Kembaran"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Kode Akses
-                </label>
-                <input
-                  type="text"
-                  required
-                  minLength={4}
-                  value={newCode}
-                  onChange={(e) => setNewCode(e.target.value)}
-                  placeholder="Minimal 4 karakter"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-sm"
-                />
-              </div>
-
-              {addError && (
-                <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2.5">
-                  {addError}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="h-10 px-4 rounded-lg border border-slate-300 text-sm font-medium text-slate-700"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={adding}
-                  className="h-10 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold"
-                >
-                  {adding ? 'Menyimpan...' : 'Simpan Peserta'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
       )}
 
       {/* Reset Session Confirmation Modal */}

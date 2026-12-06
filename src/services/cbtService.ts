@@ -1,7 +1,6 @@
 import { ApiError, apiRequest } from '../api.ts';
 import {
   BAHASA_INDONESIA_QUESTIONS,
-  INITIAL_PARTICIPANTS,
   MATEMATIKA_QUESTIONS,
   type QuestionSeed,
 } from '../data/questionBank.ts';
@@ -16,7 +15,8 @@ import type {
   SubjectSummary,
 } from '../types.ts';
 
-const LOCAL_STORE_KEY = 'muhamka_tka_cbt_v1';
+const LOCAL_STORE_KEY = 'muhamka_tka_cbt_v2';
+const LEGACY_LOCAL_STORE_KEY = 'muhamka_tka_cbt_v1';
 
 interface LocalParticipant {
   id: number;
@@ -136,95 +136,37 @@ async function loadLocalStore(): Promise<LocalStore> {
     }
   }
 
-  const now = Date.now();
-  const participants: LocalParticipant[] = [];
-  let idCounter = 1;
-  for (const p of INITIAL_PARTICIPANTS) {
-    participants.push({
-      id: idCounter++,
-      participantNo: p.participantNo,
-      fullName: p.fullName,
-      schoolName: p.schoolName,
-      accessCodeHash: await sha256Hex(p.defaultCode),
-      active: true,
-    });
-  }
-
-  const bagasAnswers: Record<string, unknown> = {};
-  for (let i = 0; i < 8; i++) {
-    const q = MATEMATIKA_QUESTIONS[i];
-    if (q) bagasAnswers[q.id] = q.answer;
+  let inheritedAdminHash: string | undefined;
+  let inheritedIsDefault: boolean | undefined;
+  let inheritedSettings: LocalStore['settings'] | undefined;
+  const legacyRaw = window.localStorage.getItem(LEGACY_LOCAL_STORE_KEY);
+  if (legacyRaw) {
+    try {
+      const legacy = JSON.parse(legacyRaw) as Partial<LocalStore>;
+      if (legacy.adminPasswordHash) {
+        inheritedAdminHash = legacy.adminPasswordHash;
+        inheritedIsDefault = legacy.adminIsDefaultPassword;
+      }
+      if (legacy.settings) {
+        inheritedSettings = legacy.settings;
+      }
+    } catch {
+      // ignore malformed legacy store
+    }
   }
 
   const store: LocalStore = {
-    nextParticipantId: idCounter,
-    nextSessionId: 5,
-    participants,
-    sessions: [
-      {
-        id: 1,
-        participantId: 1,
-        subject: 'matematika',
-        startedAt: now - 7200_000,
-        endsAt: now - 1800_000,
-        submittedAt: now - 2400_000,
-        score: 88.0,
-        correctCount: 22,
-        wrongCount: 3,
-        blankCount: 0,
-        answers: {},
-        flagged: [],
-      },
-      {
-        id: 2,
-        participantId: 1,
-        subject: 'bahasa-indonesia',
-        startedAt: now - 14000_000,
-        endsAt: now - 8600_000,
-        submittedAt: now - 9500_000,
-        score: 92.0,
-        correctCount: 23,
-        wrongCount: 2,
-        blankCount: 0,
-        answers: {},
-        flagged: [],
-      },
-      {
-        id: 3,
-        participantId: 2,
-        subject: 'matematika',
-        startedAt: now - 1200_000,
-        endsAt: now + 4200_000,
-        submittedAt: null,
-        score: null,
-        correctCount: null,
-        wrongCount: null,
-        blankCount: null,
-        answers: bagasAnswers,
-        flagged: [],
-      },
-      {
-        id: 4,
-        participantId: 3,
-        subject: 'matematika',
-        startedAt: now - 6000_000,
-        endsAt: now - 600_000,
-        submittedAt: now - 1200_000,
-        score: 76.0,
-        correctCount: 19,
-        wrongCount: 5,
-        blankCount: 1,
-        answers: {},
-        flagged: [],
-      },
-    ],
-    settings: {
+    nextParticipantId: 1,
+    nextSessionId: 1,
+    participants: [],
+    sessions: [],
+    settings: inheritedSettings ?? {
       matematikaReleased: false,
       bahasaIndonesiaReleased: false,
       examDurationSeconds: 5400,
     },
-    adminPasswordHash: await sha256Hex('admin123'),
-    adminIsDefaultPassword: true,
+    adminPasswordHash: inheritedAdminHash ?? (await sha256Hex('admin123')),
+    adminIsDefaultPassword: inheritedIsDefault ?? true,
   };
 
   saveLocalStore(store);
@@ -275,29 +217,46 @@ function sanitizeCsvCell(val: unknown): string {
 
 export const cbtService = {
   async loginParticipant(
-    participantNo: string,
-    accessCode: string
+    fullNameInput: string,
+    schoolNameInput: string
   ): Promise<{ token: string; participant: Participant }> {
+    const fullName = fullNameInput.replace(/\s+/g, ' ').trim();
+    const schoolName = schoolNameInput.replace(/\s+/g, ' ').trim();
+
     if (await isServerAvailable()) {
       return apiRequest<{ token: string; participant: Participant }>('/api/login', {
         method: 'POST',
-        body: { participantNo, accessCode },
+        body: { fullName, schoolName },
       });
     }
 
-    const store = await loadLocalStore();
-    const normNo = participantNo.trim().toUpperCase();
-    const trimmedCode = accessCode.trim();
-    if (!normNo || !trimmedCode) {
-      throw new Error('Nomor peserta dan kode akses wajib diisi.');
+    if (fullName.length < 2 || schoolName.length < 2) {
+      throw new Error('Nama peserta dan nama sekolah wajib diisi (minimal 2 karakter).');
+    }
+    if (fullName.length > 120 || schoolName.length > 120) {
+      throw new Error('Nama peserta atau nama sekolah maksimal 120 karakter.');
     }
 
-    const found = store.participants.find(
-      (p) => p.active && p.participantNo.toUpperCase() === normNo
+    const store = await loadLocalStore();
+    let found = store.participants.find(
+      (p) =>
+        p.active &&
+        p.fullName.trim().toLowerCase() === fullName.toLowerCase() &&
+        p.schoolName.trim().toLowerCase() === schoolName.toLowerCase()
     );
-    const hash = await sha256Hex(trimmedCode);
-    if (!found || found.accessCodeHash !== hash) {
-      throw new Error('Nomor peserta atau kode akses tidak sesuai.');
+
+    if (!found) {
+      const newId = store.nextParticipantId++;
+      found = {
+        id: newId,
+        participantNo: `TKA-${String(newId).padStart(4, '0')}`,
+        fullName,
+        schoolName,
+        accessCodeHash: '',
+        active: true,
+      };
+      store.participants.push(found);
+      saveLocalStore(store);
     }
 
     return {
@@ -746,52 +705,6 @@ export const cbtService = {
     };
   },
 
-  async addParticipant(
-    adminToken: string,
-    payload: {
-      participantNo: string;
-      fullName: string;
-      schoolName: string;
-      accessCode: string;
-    }
-  ): Promise<void> {
-    if (await isServerAvailable()) {
-      await apiRequest('/api/admin/participants', {
-        method: 'POST',
-        token: adminToken,
-        body: payload,
-      });
-      return;
-    }
-
-    if (!adminToken) {
-      throw new ApiError('Sesi admin diperlukan.', 401);
-    }
-
-    const store = await loadLocalStore();
-    const normNo = payload.participantNo.trim().toUpperCase();
-    const fullName = payload.fullName.trim();
-    const schoolName = payload.schoolName.trim();
-    const accessCode = payload.accessCode.trim();
-
-    if (!normNo || !fullName || accessCode.length < 4) {
-      throw new Error('Nomor peserta, nama lengkap, dan kode akses (min 4 karakter) wajib diisi.');
-    }
-
-    if (store.participants.some((p) => p.participantNo.toUpperCase() === normNo)) {
-      throw new Error('Nomor peserta sudah terdaftar.');
-    }
-
-    store.participants.push({
-      id: store.nextParticipantId++,
-      participantNo: normNo,
-      fullName,
-      schoolName,
-      accessCodeHash: await sha256Hex(accessCode),
-      active: true,
-    });
-    saveLocalStore(store);
-  },
 
   async resetSession(adminToken: string, participantId: number, subject: SubjectId): Promise<void> {
     if (await isServerAvailable()) {

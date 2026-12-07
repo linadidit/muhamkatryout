@@ -19,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   ALL_SUBJECTS_VALUE,
@@ -45,6 +46,7 @@ import {
   deleteQuestionDoc,
   deleteResultDoc,
   ensureDefaultExamData,
+  importQuestionsBatch,
   resetQuestionsToDefault,
   subscribeActiveSessions,
   subscribeExamSettings,
@@ -55,6 +57,7 @@ import {
   verifyGuruPin,
 } from '../lib/firestoreSync';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { WordImportModal } from '../components/WordImportModal';
 
 interface GuruPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -137,6 +140,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     useState<CbtResult | null>(null);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isClearResultsModalOpen, setIsClearResultsModalOpen] = useState(false);
+  const [isWordImportOpen, setIsWordImportOpen] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -384,6 +388,20 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setSubjectFilter('ALL');
     setFormFeedback('Bank soal berhasil dikembalikan ke soal bawaan.');
     window.setTimeout(() => setFormFeedback(''), 3000);
+  };
+
+  const handleImportWordQuestions = async (
+    imported: CbtQuestion[],
+    replaceExisting: boolean
+  ) => {
+    const startOrderIndex =
+      questions.reduce((max, q) => Math.max(max, q.orderIndex ?? 0), -1) + 1;
+    await importQuestionsBatch(imported, replaceExisting, startOrderIndex);
+    setSubjectFilter('ALL');
+    setFormFeedback(
+      `${imported.length} soal dari file Word berhasil diimpor dan disinkronkan.`
+    );
+    window.setTimeout(() => setFormFeedback(''), 4000);
   };
 
   const handleConfirmDeleteSession = async () => {
@@ -1032,14 +1050,25 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                     </select>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsResetModalOpen(true)}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100 whitespace-nowrap shrink-0"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset ke Soal Default</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setIsWordImportOpen(true)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Upload Word (.docx)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsResetModalOpen(true)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100 whitespace-nowrap shrink-0"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Reset ke Soal Default</span>
+                    </button>
+                  </div>
                 </div>
 
                 {filteredQuestions.length === 0 ? (
@@ -1468,6 +1497,14 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
         tone="danger"
         onConfirm={() => void handleConfirmClearResults()}
         onCancel={() => setIsClearResultsModalOpen(false)}
+      />
+
+      {/* Word (.docx) Question Import Modal */}
+      <WordImportModal
+        isOpen={isWordImportOpen}
+        defaultSubjectSuggestions={subjectInputSuggestions}
+        onClose={() => setIsWordImportOpen(false)}
+        onImport={handleImportWordQuestions}
       />
     </div>
   );

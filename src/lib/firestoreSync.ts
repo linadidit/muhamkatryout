@@ -268,6 +268,67 @@ export async function deleteQuestionDoc(questionId: string): Promise<void> {
   }
 }
 
+export async function importQuestionsBatch(
+  questionsToImport: CbtQuestion[],
+  replaceExisting: boolean,
+  startOrderIndex = 0
+): Promise<void> {
+  const path = 'questions';
+  try {
+    const operations: Array<
+      | { type: 'delete'; id: string }
+      | { type: 'set'; question: CbtQuestion; orderIndex: number }
+    > = [];
+
+    if (replaceExisting) {
+      const existingSnap = await getDocs(query(collection(db, path), limit(300)));
+      existingSnap.docs.forEach((d) => {
+        operations.push({ type: 'delete', id: d.id });
+      });
+    }
+
+    const baseIndex = replaceExisting ? 0 : startOrderIndex;
+    questionsToImport.forEach((q, idx) => {
+      operations.push({
+        type: 'set',
+        question: q,
+        orderIndex: baseIndex + idx,
+      });
+    });
+
+    const CHUNK_SIZE = 400;
+    const now = new Date().toISOString();
+    for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
+      const chunk = operations.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        const ref = doc(db, 'questions', op.type === 'delete' ? op.id : op.question.id);
+        if (op.type === 'delete') {
+          batch.delete(ref);
+        } else {
+          batch.set(ref, {
+            id: op.question.id,
+            subject: op.question.subject.trim().slice(0, 80),
+            question: op.question.question.trim().slice(0, 2000),
+            options: [
+              op.question.options[0].trim().slice(0, 500),
+              op.question.options[1].trim().slice(0, 500),
+              op.question.options[2].trim().slice(0, 500),
+              op.question.options[3].trim().slice(0, 500),
+            ],
+            correctAnswer: op.question.correctAnswer,
+            orderIndex: Math.min(10000, Math.max(0, op.orderIndex)),
+            updatedAt: now,
+          });
+        }
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function resetQuestionsToDefault(): Promise<void> {
   const path = 'questions';
   try {

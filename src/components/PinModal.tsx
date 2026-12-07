@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Lock, X } from 'lucide-react';
-import { DEFAULT_GURU_PIN } from '../lib/storage';
+import { verifyGuruPin } from '../lib/firestoreSync';
 
 interface PinModalProps {
   isOpen: boolean;
@@ -11,6 +11,7 @@ interface PinModalProps {
 export function PinModal({ isOpen, onClose, onSuccess }: PinModalProps) {
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -19,6 +20,7 @@ export function PinModal({ isOpen, onClose, onSuccess }: PinModalProps) {
       setPin('');
       setError('');
       setShowPin(false);
+      setChecking(false);
       const timer = setTimeout(() => {
         inputRef.current?.focus();
       }, 50);
@@ -37,13 +39,26 @@ export function PinModal({ isOpen, onClose, onSuccess }: PinModalProps) {
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin.trim() === DEFAULT_GURU_PIN) {
-      setError('');
-      onSuccess();
-    } else {
-      setError('PIN tidak sesuai. Silakan coba lagi.');
+    if (!pin.trim() || checking) {
+      setError('Masukkan PIN terlebih dahulu.');
+      return;
+    }
+
+    setChecking(true);
+    setError('');
+    try {
+      const valid = await verifyGuruPin(pin);
+      if (valid) {
+        onSuccess();
+      } else {
+        setError('PIN tidak sesuai. Silakan coba lagi.');
+      }
+    } catch {
+      setError('Gagal memverifikasi PIN. Periksa koneksi internet.');
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -57,7 +72,7 @@ export function PinModal({ isOpen, onClose, onSuccess }: PinModalProps) {
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 border border-sky-200">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-600">
               <Lock className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
@@ -82,7 +97,7 @@ export function PinModal({ isOpen, onClose, onSuccess }: PinModalProps) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-6 space-y-4">
           <div>
             <label
               htmlFor="guru-pin-input"
@@ -102,8 +117,8 @@ export function PinModal({ isOpen, onClose, onSuccess }: PinModalProps) {
                   setPin(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="Masukkan 4 digit PIN"
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 pr-12 text-lg font-mono tracking-widest text-slate-900 placeholder:text-sm placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                placeholder="Masukkan PIN guru"
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 pr-12 text-lg font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
               />
               <button
                 type="button"
@@ -123,9 +138,6 @@ export function PinModal({ isOpen, onClose, onSuccess }: PinModalProps) {
                 {error}
               </p>
             )}
-            <p className="mt-2 text-xs text-slate-500">
-              PIN bawaan untuk guru: <span className="font-mono font-semibold text-slate-700">1234</span>
-            </p>
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-2">
@@ -138,9 +150,10 @@ export function PinModal({ isOpen, onClose, onSuccess }: PinModalProps) {
             </button>
             <button
               type="submit"
-              className="min-h-[44px] rounded-xl bg-sky-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-sky-700 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+              disabled={checking}
+              className="min-h-[44px] rounded-xl bg-sky-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-sky-700 disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
             >
-              Masuk Panel Guru
+              {checking ? 'Memeriksa...' : 'Masuk Panel Guru'}
             </button>
           </div>
         </form>

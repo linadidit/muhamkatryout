@@ -30,6 +30,7 @@ export interface CbtResult {
 export interface CbtSettings {
   appTitle?: string;
   durationMinutes: number;
+  guruPin?: string;
   defaultSeeded: boolean;
   updatedAt: string;
 }

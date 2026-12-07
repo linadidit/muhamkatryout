@@ -44,8 +44,9 @@ service cloud.firestore {
 
     function isValidSettings(data) {
       return data.keys().hasAll(['durationMinutes', 'defaultSeeded', 'updatedAt'])
-        && data.keys().hasOnly(['appTitle', 'durationMinutes', 'defaultSeeded', 'updatedAt'])
+        && data.keys().hasOnly(['appTitle', 'durationMinutes', 'guruPin', 'defaultSeeded', 'updatedAt'])
         && (!('appTitle' in data) || isNonEmptyString(data.appTitle, 100))
+        && (!('guruPin' in data) || (data.guruPin is string && data.guruPin.size() >= 4 && data.guruPin.size() <= 20))
         && data.durationMinutes is number
         && data.durationMinutes >= 1
         && data.durationMinutes <= 300

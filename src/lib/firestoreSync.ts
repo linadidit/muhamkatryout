@@ -25,6 +25,7 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 
 export const DEFAULT_EXAM_DURATION_MINUTES = 30;
 export const DEFAULT_APP_TITLE = 'Ujian Pintar SD/MI';
+export const DEFAULT_GURU_PIN = '1234';
 
 export function makeIdentityKey(studentName: string, schoolName: string): string {
   const normName = studentName.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -75,6 +76,7 @@ export async function ensureDefaultExamData(): Promise<void> {
       batch.set(settingsRef, {
         appTitle: DEFAULT_APP_TITLE,
         durationMinutes: DEFAULT_EXAM_DURATION_MINUTES,
+        guruPin: DEFAULT_GURU_PIN,
         defaultSeeded: true,
         updatedAt: now,
       });
@@ -125,11 +127,13 @@ export function subscribeExamSettings(
         onData({
           ...data,
           appTitle: data.appTitle?.trim() || DEFAULT_APP_TITLE,
+          guruPin: data.guruPin?.trim() || DEFAULT_GURU_PIN,
         });
       } else {
         onData({
           appTitle: DEFAULT_APP_TITLE,
           durationMinutes: DEFAULT_EXAM_DURATION_MINUTES,
+          guruPin: DEFAULT_GURU_PIN,
           defaultSeeded: false,
           updatedAt: new Date().toISOString(),
         });
@@ -188,9 +192,23 @@ export function subscribeResults(
   );
 }
 
+export async function verifyGuruPin(inputPin: string): Promise<boolean> {
+  const path = 'settings/exam';
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'exam'));
+    const activePin = snap.exists()
+      ? ((snap.data() as CbtSettings).guruPin?.trim() || DEFAULT_GURU_PIN)
+      : DEFAULT_GURU_PIN;
+    return inputPin.trim() === activePin;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export async function updateExamSettings(params: {
   appTitle: string;
   durationMinutes: number;
+  guruPin?: string;
 }): Promise<void> {
   const sanitizedTitle = (params.appTitle.trim() || DEFAULT_APP_TITLE).slice(0, 100);
   const sanitizedDuration = Math.min(
@@ -199,9 +217,18 @@ export async function updateExamSettings(params: {
   );
   const path = 'settings/exam';
   try {
+    let pinToSave = params.guruPin?.trim();
+    if (!pinToSave) {
+      const snap = await getDoc(doc(db, 'settings', 'exam'));
+      pinToSave = snap.exists()
+        ? ((snap.data() as CbtSettings).guruPin?.trim() || DEFAULT_GURU_PIN)
+        : DEFAULT_GURU_PIN;
+    }
+
     await setDoc(doc(db, 'settings', 'exam'), {
       appTitle: sanitizedTitle,
       durationMinutes: sanitizedDuration,
+      guruPin: pinToSave.slice(0, 20),
       defaultSeeded: true,
       updatedAt: new Date().toISOString(),
     });

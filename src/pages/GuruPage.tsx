@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  KeyRound,
   Lock,
   Plus,
   RotateCcw,
@@ -29,7 +30,6 @@ import {
   type OptionLetter,
 } from '../types/cbt';
 import {
-  DEFAULT_GURU_PIN,
   exportResultsToCsv,
   exportResultsToExcel,
   formatDateTimeId,
@@ -39,6 +39,7 @@ import {
 import {
   DEFAULT_APP_TITLE,
   DEFAULT_EXAM_DURATION_MINUTES,
+  DEFAULT_GURU_PIN,
   clearAllResultsDocs,
   deleteActiveSessionDoc,
   deleteQuestionDoc,
@@ -51,6 +52,7 @@ import {
   subscribeResults,
   updateExamSettings,
   upsertQuestion,
+  verifyGuruPin,
 } from '../lib/firestoreSync';
 import { ConfirmModal } from '../components/ConfirmModal';
 
@@ -75,6 +77,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [unlocked, setUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [showPin, setShowPin] = useState(false);
+  const [checkingPin, setCheckingPin] = useState(false);
   const [pinError, setPinError] = useState('');
 
   const [activeTab, setActiveTab] = useState<GuruTab>('questions');
@@ -82,7 +85,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [activeSessions, setActiveSessions] = useState<ActiveExamSession[]>([]);
   const [results, setResults] = useState<CbtResult[]>([]);
 
-  // Exam title & duration settings
+  // Exam title, duration & PIN settings
   const [titleInput, setTitleInput] = useState<string>(DEFAULT_APP_TITLE);
   const [savedTitle, setSavedTitle] = useState<string>(DEFAULT_APP_TITLE);
   const [durationInput, setDurationInput] = useState<string>(
@@ -91,9 +94,18 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [savedDuration, setSavedDuration] = useState<number>(
     DEFAULT_EXAM_DURATION_MINUTES
   );
+  const [savedPin, setSavedPin] = useState<string>(DEFAULT_GURU_PIN);
   const [durationError, setDurationError] = useState('');
   const [durationFeedback, setDurationFeedback] = useState('');
   const [savingDuration, setSavingDuration] = useState(false);
+
+  // Change PIN form state
+  const [oldPinInput, setOldPinInput] = useState('');
+  const [newPinInput, setNewPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [pinChangeError, setPinChangeError] = useState('');
+  const [pinChangeFeedback, setPinChangeFeedback] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
 
   // Question form state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -145,6 +157,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       setTitleInput(nextTitle);
       setSavedDuration(settings.durationMinutes);
       setDurationInput(String(settings.durationMinutes));
+      setSavedPin(settings.guruPin?.trim() || DEFAULT_GURU_PIN);
     });
     const unsubSessions = subscribeActiveSessions((sessions) => {
       setActiveSessions(sessions);
@@ -161,15 +174,35 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     };
   }, [mounted, unlocked]);
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput.trim() === DEFAULT_GURU_PIN) {
-      setGuruUnlocked(true);
-      setUnlocked(true);
-      setPinError('');
-    } else {
-      setPinError('PIN tidak sesuai. Silakan coba lagi.');
+    if (!pinInput.trim() || checkingPin) {
+      setPinError('Masukkan PIN terlebih dahulu.');
+      return;
     }
+
+    setCheckingPin(true);
+    setPinError('');
+    try {
+      const valid = await verifyGuruPin(pinInput);
+      if (valid) {
+        setGuruUnlocked(true);
+        setUnlocked(true);
+      } else {
+        setPinError('PIN tidak sesuai. Silakan coba lagi.');
+      }
+    } catch {
+      setPinError('Gagal memverifikasi PIN. Periksa koneksi internet.');
+    } finally {
+      setCheckingPin(false);
+    }
+  };
+
+  const handleLockPanel = () => {
+    setGuruUnlocked(false);
+    setUnlocked(false);
+    setPinInput('');
+    setPinError('');
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
@@ -192,6 +225,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       await updateExamSettings({
         appTitle: trimmedTitle,
         durationMinutes: parsed,
+        guruPin: savedPin,
       });
       setDurationFeedback(
         `Pengaturan disimpan: "${trimmedTitle}" (${Math.round(parsed)} menit).`
@@ -203,6 +237,51 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       );
     } finally {
       setSavingDuration(false);
+    }
+  };
+
+  const handleChangePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedOld = oldPinInput.trim();
+    const trimmedNew = newPinInput.trim();
+    const trimmedConfirm = confirmPinInput.trim();
+
+    if (!trimmedOld || !trimmedNew || !trimmedConfirm) {
+      setPinChangeError('Semua kolom PIN wajib diisi.');
+      return;
+    }
+    if (trimmedOld !== savedPin) {
+      setPinChangeError('PIN lama tidak sesuai.');
+      return;
+    }
+    if (trimmedNew.length < 4 || trimmedNew.length > 20) {
+      setPinChangeError('PIN baru harus terdiri dari 4 sampai 20 karakter.');
+      return;
+    }
+    if (trimmedNew !== trimmedConfirm) {
+      setPinChangeError('Konfirmasi PIN baru tidak cocok.');
+      return;
+    }
+
+    setSavingPin(true);
+    setPinChangeError('');
+    try {
+      await updateExamSettings({
+        appTitle: savedTitle,
+        durationMinutes: savedDuration,
+        guruPin: trimmedNew,
+      });
+      setOldPinInput('');
+      setNewPinInput('');
+      setConfirmPinInput('');
+      setPinChangeFeedback(
+        'PIN Panel Guru berhasil diperbarui dan tersinkron ke semua perangkat.'
+      );
+      window.setTimeout(() => setPinChangeFeedback(''), 3500);
+    } catch {
+      setPinChangeError('Gagal menyimpan PIN baru. Periksa koneksi internet.');
+    } finally {
+      setSavingPin(false);
     }
   };
 
@@ -393,7 +472,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
             </div>
           </div>
 
-          <form onSubmit={handleUnlock} className="mt-6 space-y-4">
+          <form onSubmit={(e) => void handleUnlock(e)} className="mt-6 space-y-4">
             <div>
               <label
                 htmlFor="direct-guru-pin"
@@ -411,7 +490,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                     setPinInput(e.target.value);
                     if (pinError) setPinError('');
                   }}
-                  placeholder="Masukkan 4 digit PIN"
+                  placeholder="Masukkan PIN guru"
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 pr-12 text-lg font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                 />
                 <button
@@ -432,12 +511,6 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                   {pinError}
                 </p>
               )}
-              <p className="mt-2 text-xs text-slate-500">
-                PIN bawaan:{' '}
-                <span className="font-mono font-semibold text-slate-700">
-                  1234
-                </span>
-              </p>
             </div>
 
             <div className="flex items-center justify-between gap-3 pt-2">
@@ -451,9 +524,10 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
               </button>
               <button
                 type="submit"
-                className="min-h-[44px] rounded-xl bg-sky-600 px-5 py-2 text-sm font-semibold text-white hover:bg-sky-700 whitespace-nowrap shrink-0"
+                disabled={checkingPin}
+                className="min-h-[44px] rounded-xl bg-sky-600 px-5 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
-                Buka Panel
+                {checkingPin ? 'Memeriksa...' : 'Buka Panel'}
               </button>
             </div>
           </form>
@@ -476,14 +550,24 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onNavigate('/')}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Halaman Awal</span>
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleLockPanel}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-900 whitespace-nowrap shrink-0"
+            >
+              <Lock className="h-4 w-4" aria-hidden="true" />
+              <span>Kunci Panel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Halaman Awal</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -646,6 +730,122 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                   role="status"
                 >
                   {durationFeedback}
+                </p>
+              )}
+            </section>
+
+            {/* Change Guru PIN Card */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              <form
+                onSubmit={(e) => void handleChangePin(e)}
+                className="space-y-4"
+              >
+                <div className="flex items-start gap-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-700">
+                    <KeyRound className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900">
+                      Ubah PIN Panel Guru
+                    </h2>
+                    <p className="text-sm text-slate-600">
+                      Perbarui PIN keamanan Panel Guru agar hanya guru yang dapat
+                      mengakses pengaturan dan rekap nilai.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3 md:grid-cols-4 md:items-end">
+                  <div>
+                    <label
+                      htmlFor="old-guru-pin"
+                      className="mb-1.5 block text-sm font-semibold text-slate-700"
+                    >
+                      PIN Lama
+                    </label>
+                    <input
+                      id="old-guru-pin"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={oldPinInput}
+                      onChange={(e) => {
+                        setOldPinInput(e.target.value);
+                        if (pinChangeError) setPinChangeError('');
+                      }}
+                      placeholder="Masukkan PIN lama"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="new-guru-pin"
+                      className="mb-1.5 block text-sm font-semibold text-slate-700"
+                    >
+                      PIN Baru
+                    </label>
+                    <input
+                      id="new-guru-pin"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      maxLength={20}
+                      value={newPinInput}
+                      onChange={(e) => {
+                        setNewPinInput(e.target.value);
+                        if (pinChangeError) setPinChangeError('');
+                      }}
+                      placeholder="Minimal 4 karakter"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="confirm-guru-pin"
+                      className="mb-1.5 block text-sm font-semibold text-slate-700"
+                    >
+                      Konfirmasi PIN Baru
+                    </label>
+                    <input
+                      id="confirm-guru-pin"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      maxLength={20}
+                      value={confirmPinInput}
+                      onChange={(e) => {
+                        setConfirmPinInput(e.target.value);
+                        if (pinChangeError) setPinChangeError('');
+                      }}
+                      placeholder="Ulangi PIN baru"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingPin}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    <KeyRound className="h-4 w-4" aria-hidden="true" />
+                    <span>{savingPin ? 'Menyimpan...' : 'Ubah PIN'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {pinChangeError && (
+                <p className="mt-3 text-sm font-medium text-rose-600" role="alert">
+                  {pinChangeError}
+                </p>
+              )}
+              {pinChangeFeedback && (
+                <p
+                  className="mt-3 text-sm font-medium text-emerald-700"
+                  role="status"
+                >
+                  {pinChangeFeedback}
                 </p>
               )}
             </section>

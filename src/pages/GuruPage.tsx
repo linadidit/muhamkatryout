@@ -128,6 +128,10 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [optionC, setOptionC] = useState('');
   const [optionD, setOptionD] = useState('');
   const [correctAnswer, setCorrectAnswer] = useState<OptionLetter>('A');
+  const [correctAnswers, setCorrectAnswers] = useState<OptionLetter[]>([
+    'A',
+    'C',
+  ]);
   const [tfStatements, setTfStatements] = useState<TrueFalseStatement[]>([
     { label: 'a', text: '', correctAnswer: 'Benar' },
     { label: 'b', text: '', correctAnswer: 'Salah' },
@@ -311,6 +315,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setOptionC('');
     setOptionD('');
     setCorrectAnswer('A');
+    setCorrectAnswers(['A', 'C']);
     setTfStatements([
       { label: 'a', text: '', correctAnswer: 'Benar' },
       { label: 'b', text: '', correctAnswer: 'Salah' },
@@ -395,6 +400,16 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       return;
     }
 
+    const sortedMulti = OPTION_LETTERS.filter((l) =>
+      correctAnswers.includes(l)
+    );
+    if (questionType === 'multiple_response' && sortedMulti.length === 0) {
+      setFormError(
+        'Pilih minimal satu kunci jawaban benar untuk soal pilihan ganda kompleks.'
+      );
+      return;
+    }
+
     setSavingQuestion(true);
     setFormError('');
 
@@ -405,15 +420,17 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
           : questions.reduce((max, q) => Math.max(max, q.orderIndex ?? 0), -1) +
             1;
 
+      const isMulti = questionType === 'multiple_response';
       const payload: CbtQuestion = {
         id:
           editingId ||
           `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         subject: trimmedSubject,
         question: trimmedQuestion,
-        questionType: 'multiple_choice',
+        questionType: isMulti ? 'multiple_response' : 'multiple_choice',
         options: opts,
-        correctAnswer,
+        correctAnswer: isMulti ? sortedMulti[0] : correctAnswer,
+        correctAnswers: isMulti ? sortedMulti : undefined,
         orderIndex: nextOrderIndex,
       };
 
@@ -421,7 +438,9 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       setFormFeedback(
         editingId
           ? 'Perubahan soal berhasil disinkronkan.'
-          : 'Soal baru berhasil ditambahkan dan disinkronkan.'
+          : isMulti
+            ? 'Soal pilihan ganda kompleks baru berhasil ditambahkan.'
+            : 'Soal baru berhasil ditambahkan dan disinkronkan.'
       );
       resetForm();
       window.setTimeout(() => setFormFeedback(''), 3000);
@@ -435,9 +454,16 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const handleStartEdit = (q: CbtQuestion) => {
     const isTf =
       q.questionType === 'true_false_table' && Boolean(q.statements?.length);
+    const isMulti = q.questionType === 'multiple_response';
     setEditingId(q.id);
     setEditingOrderIndex(q.orderIndex);
-    setQuestionType(isTf ? 'true_false_table' : 'multiple_choice');
+    setQuestionType(
+      isTf
+        ? 'true_false_table'
+        : isMulti
+          ? 'multiple_response'
+          : 'multiple_choice'
+    );
     setSubject(q.subject);
     setQuestionText(q.question);
     if (isTf && q.statements) {
@@ -447,12 +473,16 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       setOptionC('');
       setOptionD('');
       setCorrectAnswer('A');
+      setCorrectAnswers(['A', 'C']);
     } else {
       setOptionA(q.options[0]);
       setOptionB(q.options[1]);
       setOptionC(q.options[2]);
       setOptionD(q.options[3]);
       setCorrectAnswer(q.correctAnswer);
+      setCorrectAnswers(
+        q.correctAnswers?.length ? q.correctAnswers : [q.correctAnswer]
+      );
     }
     setFormError('');
     setFormFeedback('');
@@ -1021,20 +1051,34 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                     <span className="mb-1.5 block text-sm font-semibold text-slate-800">
                       Bentuk Soal
                     </span>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <button
                         type="button"
                         onClick={() => {
                           setQuestionType('multiple_choice');
                           if (formError) setFormError('');
                         }}
-                        className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                        className={`min-h-[40px] rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors ${
                           questionType === 'multiple_choice'
                             ? 'border-sky-600 bg-sky-50 text-sky-800'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        Pilihan Ganda (A–D)
+                        Pilihan Ganda
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuestionType('multiple_response');
+                          if (formError) setFormError('');
+                        }}
+                        className={`min-h-[40px] rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors ${
+                          questionType === 'multiple_response'
+                            ? 'border-sky-600 bg-sky-50 text-sky-800'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        PG Kompleks
                       </button>
                       <button
                         type="button"
@@ -1042,13 +1086,13 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                           setQuestionType('true_false_table');
                           if (formError) setFormError('');
                         }}
-                        className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                        className={`min-h-[40px] rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors ${
                           questionType === 'true_false_table'
                             ? 'border-sky-600 bg-sky-50 text-sky-800'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        Tabel Benar / Salah
+                        Benar / Salah
                       </button>
                     </div>
                   </div>
@@ -1217,23 +1261,52 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
 
                       <div>
                         <span className="mb-2 block text-sm font-semibold text-slate-800">
-                          Kunci Jawaban Benar
+                          {questionType === 'multiple_response'
+                            ? 'Kunci Jawaban Benar (Pilih Semua yang Benar)'
+                            : 'Kunci Jawaban Benar'}
                         </span>
                         <div className="grid grid-cols-4 gap-2">
-                          {OPTION_LETTERS.map((letter) => (
-                            <button
-                              key={letter}
-                              type="button"
-                              onClick={() => setCorrectAnswer(letter)}
-                              className={`min-h-[42px] rounded-xl border text-sm font-bold transition-colors ${
-                                correctAnswer === letter
-                                  ? 'border-emerald-600 bg-emerald-600 text-white'
-                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                              }`}
-                            >
-                              {letter}
-                            </button>
-                          ))}
+                          {OPTION_LETTERS.map((letter) => {
+                            const isSelectedKey =
+                              questionType === 'multiple_response'
+                                ? correctAnswers.includes(letter)
+                                : correctAnswer === letter;
+
+                            return (
+                              <button
+                                key={letter}
+                                type="button"
+                                onClick={() => {
+                                  if (questionType === 'multiple_response') {
+                                    setCorrectAnswers((prev) =>
+                                      prev.includes(letter)
+                                        ? prev.filter((item) => item !== letter)
+                                        : OPTION_LETTERS.filter(
+                                            (l) => l === letter || prev.includes(l)
+                                          )
+                                    );
+                                    if (formError) setFormError('');
+                                  } else {
+                                    setCorrectAnswer(letter);
+                                  }
+                                }}
+                                className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border text-sm font-bold transition-colors ${
+                                  isSelectedKey
+                                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                {questionType === 'multiple_response' &&
+                                  isSelectedKey && (
+                                    <Check
+                                      className="h-3.5 w-3.5 stroke-[3]"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                <span>{letter}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </>
@@ -1418,6 +1491,59 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                                 ))}
                               </tbody>
                             </table>
+                          </div>
+                        ) : q.questionType === 'multiple_response' ? (
+                          <div className="mt-3 space-y-2.5">
+                            <p className="text-xs italic font-medium text-sky-800">
+                              Pilihan ganda kompleks — pilih semua jawaban yang
+                              benar.
+                            </p>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {OPTION_LETTERS.map((letter, optIdx) => {
+                                const keys = q.correctAnswers?.length
+                                  ? q.correctAnswers
+                                  : [q.correctAnswer];
+                                const isKey = keys.includes(letter);
+                                return (
+                                  <div
+                                    key={letter}
+                                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm ${
+                                      isKey
+                                        ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-950'
+                                        : 'border-slate-200 bg-slate-50/70 text-slate-700'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-2 break-words">
+                                      <span
+                                        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                          isKey
+                                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                                            : 'border-slate-400 bg-white'
+                                        }`}
+                                      >
+                                        {isKey && (
+                                          <Check
+                                            className="h-3 w-3 stroke-[3]"
+                                            aria-hidden="true"
+                                          />
+                                        )}
+                                      </span>
+                                      <span>
+                                        <span className="font-bold">
+                                          {letter}.
+                                        </span>{' '}
+                                        {q.options[optIdx]}
+                                      </span>
+                                    </span>
+                                    {isKey && (
+                                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-700">
+                                        <span>Kunci</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
                         ) : (
                           <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">

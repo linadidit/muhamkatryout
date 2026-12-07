@@ -334,13 +334,26 @@ export function WordImportModal({
                       <span className="text-sky-700">Soal {idx + 1}</span>
                       <span aria-hidden="true"> · </span>
                       <span>{q.subject}</span>
+                      {q.questionType === 'multiple_response' && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="text-emerald-700">
+                            Pilihan Ganda Kompleks
+                          </span>
+                        </>
+                      )}
                     </p>
                     <p className="mt-1 font-semibold text-slate-900">
                       {q.question}
                     </p>
                     <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                       {OPTION_LETTERS.map((letter, optIdx) => {
-                        const isKey = q.correctAnswer === letter;
+                        const keys =
+                          q.questionType === 'multiple_response' &&
+                          q.correctAnswers?.length
+                            ? q.correctAnswers
+                            : [q.correctAnswer];
+                        const isKey = keys.includes(letter);
                         return (
                           <div
                             key={letter}

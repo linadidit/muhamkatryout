@@ -15,18 +15,19 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { DEFAULT_QUESTIONS } from '../data/defaultQuestions';
-import type {
-  ActiveExamSession,
-  CbtQuestion,
-  CbtResult,
-  CbtSettings,
+import {
+  OPTION_LETTERS,
+  type ActiveExamSession,
+  type CbtQuestion,
+  type CbtResult,
+  type CbtSettings,
 } from '../types/cbt';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export const DEFAULT_EXAM_DURATION_MINUTES = 30;
 export const DEFAULT_APP_TITLE = 'Ujian Pintar SD/MI';
 export const DEFAULT_GURU_PIN = '1234';
-export const CURRENT_MATH_PACK_VERSION = 3;
+export const CURRENT_MATH_PACK_VERSION = 4;
 
 function serializeQuestionPayload(
   q: CbtQuestion,
@@ -37,6 +38,15 @@ function serializeQuestionPayload(
     q.questionType === 'true_false_table' &&
     Array.isArray(q.statements) &&
     q.statements.length > 0;
+  const isMulti =
+    !isTf &&
+    q.questionType === 'multiple_response' &&
+    Array.isArray(q.correctAnswers) &&
+    q.correctAnswers.length > 0;
+
+  const sortedMultiKeys = isMulti
+    ? OPTION_LETTERS.filter((letter) => q.correctAnswers?.includes(letter))
+    : [];
 
   const base = {
     id: q.id,
@@ -44,14 +54,19 @@ function serializeQuestionPayload(
     question: q.question.trim().slice(0, 2000),
     questionType: isTf
       ? ('true_false_table' as const)
-      : ('multiple_choice' as const),
+      : isMulti
+        ? ('multiple_response' as const)
+        : ('multiple_choice' as const),
     options: [
       (q.options?.[0] || '-').trim().slice(0, 500) || '-',
       (q.options?.[1] || '-').trim().slice(0, 500) || '-',
       (q.options?.[2] || '-').trim().slice(0, 500) || '-',
       (q.options?.[3] || '-').trim().slice(0, 500) || '-',
     ],
-    correctAnswer: q.correctAnswer || 'A',
+    correctAnswer:
+      isMulti && sortedMultiKeys.length > 0
+        ? sortedMultiKeys[0]
+        : q.correctAnswer || 'A',
     orderIndex: Math.min(10000, Math.max(0, orderIndex)),
     updatedAt: now,
   };
@@ -64,6 +79,13 @@ function serializeQuestionPayload(
         text: s.text.trim().slice(0, 500),
         correctAnswer: s.correctAnswer === 'Salah' ? 'Salah' : 'Benar',
       })),
+    };
+  }
+
+  if (isMulti && sortedMultiKeys.length > 0) {
+    return {
+      ...base,
+      correctAnswers: sortedMultiKeys,
     };
   }
 

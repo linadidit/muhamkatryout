@@ -52,6 +52,9 @@ function isQuestionAnswered(q: CbtQuestion, s: StudentSession): boolean {
     const tfMap = s.trueFalseAnswers?.[q.id] ?? {};
     return q.statements.every((_, idx) => Boolean(tfMap[idx]));
   }
+  if (q.questionType === 'multiple_response') {
+    return (s.multiAnswers?.[q.id]?.length ?? 0) > 0;
+  }
   return Boolean(s.answers[q.id]);
 }
 
@@ -116,7 +119,16 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
         const isTf =
           q.questionType === 'true_false_table' &&
           Boolean(q.statements?.length);
+        const isMulti = q.questionType === 'multiple_response';
         const selectedAnswer = activeSession.answers[q.id];
+        const selectedAnswers = OPTION_LETTERS.filter((letter) =>
+          (activeSession.multiAnswers?.[q.id] ?? []).includes(letter)
+        );
+        const expectedMulti = OPTION_LETTERS.filter((letter) =>
+          (q.correctAnswers?.length ? q.correctAnswers : [q.correctAnswer]).includes(
+            letter
+          )
+        );
         const selectedTrueFalse = activeSession.trueFalseAnswers?.[q.id];
 
         const isCorrect = isTf
@@ -125,7 +137,10 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
                 (stmt, idx) => selectedTrueFalse?.[idx] === stmt.correctAnswer
               )
             )
-          : selectedAnswer === q.correctAnswer;
+          : isMulti
+            ? selectedAnswers.length === expectedMulti.length &&
+              selectedAnswers.every((letter, idx) => letter === expectedMulti[idx])
+            : selectedAnswer === q.correctAnswer;
 
         if (isCorrect) correctCount += 1;
 
@@ -136,7 +151,9 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
           subject: q.subject,
           options: q.options,
           selectedAnswer,
+          selectedAnswers,
           correctAnswer: q.correctAnswer,
+          correctAnswers: isMulti ? expectedMulti : undefined,
           statements: q.statements,
           selectedTrueFalse,
           isCorrect,
@@ -251,7 +268,11 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
   const isTrueFalseQuestion =
     currentQuestion.questionType === 'true_false_table' &&
     Boolean(currentQuestion.statements?.length);
+  const isMultiResponseQuestion =
+    currentQuestion.questionType === 'multiple_response';
   const selectedOption = session.answers[currentQuestion.id];
+  const selectedMultiOptions =
+    session.multiAnswers?.[currentQuestion.id] ?? [];
   const selectedTrueFalseMap =
     session.trueFalseAnswers?.[currentQuestion.id] ?? {};
   const isDoubtful = Boolean(session.doubtful[currentQuestion.id]);
@@ -270,6 +291,38 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
       answers: {
         ...session.answers,
         [currentQuestion.id]: letter,
+      },
+    };
+    setSession(updated);
+    saveActiveSession(updated);
+
+    const nextAnswered = questions.filter((q) =>
+      isQuestionAnswered(q, updated)
+    ).length;
+    const nextDoubtful = questions.filter((q) =>
+      Boolean(updated.doubtful[q.id])
+    ).length;
+    if (session.sessionId) {
+      void updateActiveSessionProgress(
+        session.sessionId,
+        nextAnswered,
+        nextDoubtful
+      );
+    }
+  };
+
+  const handleToggleMultiOption = (letter: OptionLetter) => {
+    const prevList = session.multiAnswers?.[currentQuestion.id] ?? [];
+    const exists = prevList.includes(letter);
+    const nextList = exists
+      ? prevList.filter((item) => item !== letter)
+      : OPTION_LETTERS.filter((l) => l === letter || prevList.includes(l));
+
+    const updated: StudentSession = {
+      ...session,
+      multiAnswers: {
+        ...(session.multiAnswers ?? {}),
+        [currentQuestion.id]: nextList,
       },
     };
     setSession(updated);
@@ -425,6 +478,11 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
               <h1 className="whitespace-pre-line text-xl font-semibold leading-relaxed text-slate-900 sm:text-2xl sm:leading-relaxed">
                 {currentQuestion.question}
               </h1>
+              {isMultiResponseQuestion && (
+                <p className="mt-2.5 text-sm italic font-medium text-sky-800 sm:text-base">
+                  Pilihan ganda kompleks — pilih semua jawaban yang benar.
+                </p>
+              )}
             </div>
 
             {/* Interactive Answer Area */}
@@ -511,6 +569,74 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
                     ).length
                   }
                   /{currentQuestion.statements.length} pernyataan dipilih).
+                </p>
+              </div>
+            ) : isMultiResponseQuestion ? (
+              <div className="mt-6 space-y-3.5">
+                <div
+                  className="space-y-3"
+                  role="group"
+                  aria-label={`Pilihan ganda kompleks soal nomor ${safeIndex + 1}`}
+                >
+                  {OPTION_LETTERS.map((letter, idx) => {
+                    const optionText = currentQuestion.options[idx];
+                    const isChecked = selectedMultiOptions.includes(letter);
+
+                    return (
+                      <button
+                        key={letter}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isChecked}
+                        onClick={() => handleToggleMultiOption(letter)}
+                        className={`group flex min-h-[60px] w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
+                          isChecked
+                            ? 'border-sky-600 bg-sky-50 shadow-xs'
+                            : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-colors ${
+                            isChecked
+                              ? 'border-sky-600 bg-sky-600 text-white'
+                              : 'border-slate-400 bg-white group-hover:border-sky-500'
+                          }`}
+                        >
+                          {isChecked && (
+                            <Check
+                              className="h-4 w-4 stroke-[3]"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+
+                        <span
+                          className={`flex-1 text-base leading-snug sm:text-lg ${
+                            isChecked
+                              ? 'font-semibold text-sky-950'
+                              : 'font-medium text-slate-800'
+                          }`}
+                        >
+                          <span className="font-bold">{letter}.</span>{' '}
+                          {optionText}
+                        </span>
+
+                        {isChecked && (
+                          <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-sky-700">
+                            <CheckCircle2
+                              className="h-5 w-5 text-sky-600"
+                              aria-hidden="true"
+                            />
+                            <span className="hidden sm:inline">Dipilih</span>
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs font-medium text-slate-500">
+                  Kamu dapat memilih lebih dari satu kotak jawaban (
+                  {selectedMultiOptions.length} dipilih).
                 </p>
               </div>
             ) : (

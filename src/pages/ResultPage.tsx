@@ -314,6 +314,45 @@ export function ResultPage({ onNavigate }: ResultPageProps) {
                           </tbody>
                         </table>
                       </div>
+                    ) : item.questionType === 'multiple_response' ? (
+                      <div className="mt-2 space-y-1 text-xs sm:text-sm">
+                        <p className="text-slate-500 italic">
+                          Pilihan ganda kompleks — pilih semua jawaban yang benar.
+                        </p>
+                        <p className="text-slate-600">
+                          Jawabanmu:{' '}
+                          <span
+                            className={`font-semibold ${
+                              item.isCorrect ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            {item.selectedAnswers && item.selectedAnswers.length > 0
+                              ? item.selectedAnswers
+                                  .map(
+                                    (l) =>
+                                      `${l}. ${item.options[OPTION_LETTERS.indexOf(l)]}`
+                                  )
+                                  .join(' · ')
+                              : 'Tidak dijawab'}
+                          </span>
+                        </p>
+                        {!item.isCorrect && (
+                          <p className="text-slate-600">
+                            Jawaban Benar:{' '}
+                            <span className="font-semibold text-emerald-700">
+                              {(item.correctAnswers?.length
+                                ? item.correctAnswers
+                                : [item.correctAnswer]
+                              )
+                                .map(
+                                  (l) =>
+                                    `${l}. ${item.options[OPTION_LETTERS.indexOf(l)]}`
+                                )
+                                .join(' · ')}
+                            </span>
+                          </p>
+                        )}
+                      </div>
                     ) : (
                       <div className="mt-2 space-y-1 text-xs sm:text-sm">
                         <p className="text-slate-600">

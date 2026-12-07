@@ -32,15 +32,11 @@ export const DEFAULT_QUESTIONS: CbtQuestion[] = [
   {
     id: 'q-mat-4',
     subject: 'Matematika',
-    question:
-      'Perhatikan empat bilangan berikut:\n(1) 0,6\n(2) 35%\n(3) 60%\n(4) 6/10\n\nBilangan yang nilainya sama dengan 3/5 ditunjukkan oleh nomor ....',
-    options: [
-      '(1), (2), dan (3)',
-      '(1), (3), dan (4)',
-      '(2), (3), dan (4)',
-      '(1), (2), dan (4)',
-    ],
-    correctAnswer: 'B',
+    questionType: 'multiple_response',
+    question: 'Bilangan yang nilainya sama dengan 3/5 adalah ....',
+    options: ['0,6', '35%', '60%', '6/10'],
+    correctAnswer: 'A',
+    correctAnswers: ['A', 'C', 'D'],
   },
   {
     id: 'q-mat-5',
@@ -125,15 +121,17 @@ export const DEFAULT_QUESTIONS: CbtQuestion[] = [
   {
     id: 'q-mat-15',
     subject: 'Matematika',
+    questionType: 'multiple_response',
     question:
-      'Perhatikan sifat bangun datar berikut:\n(1) Persegi mempunyai empat sisi sama panjang.\n(2) Setiap persegi panjang mempunyai empat sisi sama panjang.\n(3) Segitiga mempunyai tiga sisi.\n(4) Persegi panjang mempunyai empat sudut siku-siku.\n\nPernyataan yang benar ditunjukkan oleh nomor ....',
+      'Perhatikan sifat bangun datar berikut. Pernyataan yang benar adalah ....',
     options: [
-      '(1), (2), dan (3)',
-      '(1), (2), dan (4)',
-      '(1), (3), dan (4)',
-      '(2), (3), dan (4)',
+      'Persegi mempunyai empat sisi sama panjang.',
+      'Setiap persegi panjang mempunyai empat sisi sama panjang.',
+      'Segitiga mempunyai tiga sisi.',
+      'Persegi panjang mempunyai empat sudut siku-siku.',
     ],
-    correctAnswer: 'C',
+    correctAnswer: 'A',
+    correctAnswers: ['A', 'C', 'D'],
   },
   {
     id: 'q-mat-16',
@@ -180,15 +178,17 @@ export const DEFAULT_QUESTIONS: CbtQuestion[] = [
   {
     id: 'q-mat-19',
     subject: 'Matematika',
+    questionType: 'multiple_response',
     question:
-      'Perhatikan data jumlah buku yang dipinjam dari perpustakaan selama lima hari:\n• Senin: 24 buku\n• Selasa: 32 buku\n• Rabu: 28 buku\n• Kamis: 36 buku\n• Jumat: 20 buku\n\nPerhatikan empat pernyataan berikut:\n(1) Total peminjaman selama lima hari adalah 140 buku.\n(2) Peminjaman pada Rabu lebih banyak daripada Selasa.\n(3) Jumlah peminjaman Kamis dan Jumat adalah 56 buku.\n(4) Jumlah peminjaman Senin dan Rabu sama dengan peminjaman Selasa dan Jumat.\n\nPernyataan yang sesuai dengan data ditunjukkan oleh nomor ....',
+      'Perhatikan data jumlah buku yang dipinjam dari perpustakaan selama lima hari:\n• Senin: 24 buku\n• Selasa: 32 buku\n• Rabu: 28 buku\n• Kamis: 36 buku\n• Jumat: 20 buku\n\nPernyataan yang sesuai dengan data adalah ....',
     options: [
-      '(1), (2), dan (3)',
-      '(1), (3), dan (4)',
-      '(2), (3), dan (4)',
-      '(1), (2), dan (4)',
+      'Total peminjaman selama lima hari adalah 140 buku.',
+      'Peminjaman pada Rabu lebih banyak daripada Selasa.',
+      'Jumlah peminjaman Kamis dan Jumat adalah 56 buku.',
+      'Jumlah peminjaman Senin dan Rabu sama dengan peminjaman Selasa dan Jumat.',
     ],
-    correctAnswer: 'B',
+    correctAnswer: 'A',
+    correctAnswers: ['A', 'C', 'D'],
   },
   {
     id: 'q-mat-20',

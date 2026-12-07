@@ -224,9 +224,18 @@ function htmlToStructuredLines(html: string): string[] {
 interface DraftQuestion {
   numberLabel: string;
   subject: string;
+  isComplex: boolean;
   questionParts: string[];
   options: Partial<Record<OptionLetter, string>>;
   correctAnswer?: OptionLetter;
+  correctAnswers: OptionLetter[];
+}
+
+function extractAnswerLetters(raw: string): OptionLetter[] {
+  const matches = Array.from(raw.toUpperCase().matchAll(/\b([A-D])\b/g)).map(
+    (m) => m[1] as OptionLetter
+  );
+  return OPTION_LETTERS.filter((l) => matches.includes(l));
 }
 
 export async function parseQuestionsFromWordFile(
@@ -258,7 +267,7 @@ export async function parseQuestionsFromWordFile(
   const lines = htmlToStructuredLines(html);
   const warnings: string[] = [];
   const drafts: DraftQuestion[] = [];
-  const answerKeyMap = new Map<number, OptionLetter>();
+  const answerKeyMap = new Map<number, OptionLetter[]>();
 
   let currentSubject = defaultSubject.trim() || 'Matematika';
   let current: DraftQuestion | null = null;
@@ -294,34 +303,61 @@ export async function parseQuestionsFromWordFile(
     }
 
     if (inAnswerKeySection) {
-      // Parse pairs like "1. B  2. C  3. A" or "1) D"
+      // Parse pairs like "1. B  2. C" or "4. A, C, D"
       const keyPairs = Array.from(
-        line.matchAll(/(\d+)\s*[.):-]?\s*([A-Da-d])\b/g)
+        line.matchAll(/(\d+)\s*[.):-]?\s*([A-Da-d](?:\s*[,;&dan\s]+\s*[A-Da-d])*)/gi)
       );
       for (const m of keyPairs) {
         const qNum = Number(m[1]);
-        const letter = normalizeAnswerLetter(m[2]);
-        if (qNum > 0 && letter) {
-          answerKeyMap.set(qNum, letter);
+        const letters = extractAnswerLetters(m[2]);
+        if (qNum > 0 && letters.length > 0) {
+          answerKeyMap.set(qNum, letters);
         }
       }
       continue;
     }
 
-    // Detect per-question answer key line: "Kunci: B" / "Jawaban: C" / "KJ: A"
+    // Detect Pilihan Ganda Kompleks instruction line
+    if (
+      current &&
+      /pilihan\s*ganda\s*kompleks/i.test(line) &&
+      line.length <= 140
+    ) {
+      current.isComplex = true;
+      continue;
+    }
+
+    // Detect per-question answer key line: "Kunci: B" or "Kunci: A, C, D"
     const keyLineMatch = line.match(
-      /^(?:kunci\s*jawaban|kunci|jawaban|kj)\s*[:=-]\s*([A-Da-d])\b/i
+      /^(?:kunci\s*jawaban|kunci|jawaban|kj)\s*[:=-]\s*(.+)$/i
     );
     if (keyLineMatch && current) {
-      const letter = normalizeAnswerLetter(keyLineMatch[1]);
-      if (letter) current.correctAnswer = letter;
+      const letters = extractAnswerLetters(keyLineMatch[1]);
+      if (letters.length > 0) {
+        current.correctAnswer = letters[0];
+        current.correctAnswers = letters;
+        if (letters.length > 1) {
+          current.isComplex = true;
+        }
+      }
       lastOptionLetter = null;
       continue;
     }
 
+    // Strip optional leading checkbox symbols like "□ ", "☐ ", "☑ ", "[ ] "
+    const checkboxChecked = /^(?:[☑✓✔]|\[\s*[xX]\s*\])/.test(line);
+    const lineWithoutBox = line
+      .replace(/^(?:[□☐☑✓✔]|\[\s*[xX ]?\s*\])\s*/, '')
+      .trim();
+    if (/^(?:[□☐☑✓✔])/.test(line) && current) {
+      current.isComplex = true;
+    }
+
     // Detect inline multiple options on the same line, e.g. "A. 10   B. 20"
     const multiOptMatches = Array.from(
-      line.matchAll(/(?:^|\s)(\*?\s*[A-Da-d][.)]\s+)(.+?)(?=(?:\s+\*?\s*[A-Da-d][.)]\s+)|$)/g)
+      lineWithoutBox.matchAll(
+        /(?:^|\s)(\*?\s*[A-Da-d][.)]\s+)(.+?)(?=(?:\s+\*?\s*[A-Da-d][.)]\s+)|$)/g
+      )
     );
     if (multiOptMatches.length >= 2 && current) {
       for (const match of multiOptMatches) {
@@ -335,23 +371,31 @@ export async function parseQuestionsFromWordFile(
         const cleaned = cleanOptionText(match[2]);
         current.options[letter] = cleaned.text;
         if (hasStarInPrefix || cleaned.markedCorrect) {
-          current.correctAnswer = letter;
+          current.correctAnswer = current.correctAnswer ?? letter;
+          if (!current.correctAnswers.includes(letter)) {
+            current.correctAnswers.push(letter);
+          }
         }
         lastOptionLetter = letter;
       }
       continue;
     }
 
-    // Detect single option line: "A. ..." or "*A. ..." or "a) ..."
-    const singleOptMatch = line.match(/^(\*?)\s*([A-Da-d])[.)]\s+(.+)$/);
+    // Detect single option line: "A. ..." or "□ A. ..." or "*A. ..."
+    const singleOptMatch = lineWithoutBox.match(
+      /^(\*?)\s*([A-Da-d])[.)]\s+(.+)$/
+    );
     if (singleOptMatch && current) {
-      const hasStarPrefix = singleOptMatch[1] === '*';
+      const hasStarPrefix = singleOptMatch[1] === '*' || checkboxChecked;
       const letter = normalizeAnswerLetter(singleOptMatch[2]);
       if (letter) {
         const cleaned = cleanOptionText(singleOptMatch[3]);
         current.options[letter] = cleaned.text;
         if (hasStarPrefix || cleaned.markedCorrect) {
-          current.correctAnswer = letter;
+          current.correctAnswer = current.correctAnswer ?? letter;
+          if (!current.correctAnswers.includes(letter)) {
+            current.correctAnswers.push(letter);
+          }
         }
         lastOptionLetter = letter;
         continue;
@@ -367,8 +411,10 @@ export async function parseQuestionsFromWordFile(
       current = {
         numberLabel: qStartMatch[1],
         subject: currentSubject,
+        isComplex: false,
         questionParts: [qStartMatch[2].trim()],
         options: {},
+        correctAnswers: [],
       };
       continue;
     }
@@ -391,7 +437,13 @@ export async function parseQuestionsFromWordFile(
 
   drafts.forEach((draft, idx) => {
     const num = Number(draft.numberLabel) || idx + 1;
-    const finalAnswer = draft.correctAnswer || answerKeyMap.get(num);
+    const mappedKeys = answerKeyMap.get(num) ?? [];
+    const combinedKeys = OPTION_LETTERS.filter(
+      (l) => draft.correctAnswers.includes(l) || mappedKeys.includes(l)
+    );
+    const finalAnswer =
+      combinedKeys[0] || draft.correctAnswer || mappedKeys[0];
+    const isComplex = draft.isComplex || combinedKeys.length > 1;
     const qText = draft.questionParts.join(' ').trim();
     const optA = draft.options.A?.trim() || '';
     const optB = draft.options.B?.trim() || '';
@@ -409,12 +461,13 @@ export async function parseQuestionsFromWordFile(
       return;
     }
 
-    questions.push({
+    const baseQuestion: CbtQuestion = {
       id: `q-word-${Date.now()}-${questions.length}-${Math.random()
         .toString(36)
         .slice(2, 6)}`,
       subject: draft.subject.slice(0, 80),
       question: qText.slice(0, 2000),
+      questionType: isComplex ? 'multiple_response' : 'multiple_choice',
       options: [
         optA.slice(0, 500),
         optB.slice(0, 500),
@@ -424,7 +477,14 @@ export async function parseQuestionsFromWordFile(
       correctAnswer: finalAnswer,
       orderIndex: questions.length,
       updatedAt: now,
-    });
+    };
+
+    if (isComplex) {
+      baseQuestion.correctAnswers =
+        combinedKeys.length > 0 ? combinedKeys : [finalAnswer];
+    }
+
+    questions.push(baseQuestion);
   });
 
   return { questions, warnings };
@@ -442,7 +502,7 @@ export async function downloadWordTemplate(): Promise<void> {
           new Paragraph({
             children: [
               new TextRun({
-                text: 'Petunjuk: Tulis nomor soal, opsi A sampai D, dan Kunci di bawah setiap soal. Baris "Mapel:" bersifat opsional untuk mengganti mata pelajaran.',
+                text: 'Petunjuk: Tulis nomor soal, opsi A sampai D, dan Kunci di bawah setiap soal. Untuk Pilihan Ganda Kompleks, tuliskan petunjuk "Pilihan ganda kompleks — pilih semua jawaban yang benar." lalu isi Kunci dengan beberapa huruf (misalnya Kunci: A, C, D).',
                 italics: true,
               }),
             ],
@@ -456,25 +516,32 @@ export async function downloadWordTemplate(): Promise<void> {
           new Paragraph({ text: 'D. 220' }),
           new Paragraph({ text: 'Kunci: B' }),
           new Paragraph({ text: '' }),
+          new Paragraph({
+            text: '2. Bilangan yang nilainya sama dengan 3/5 adalah ....',
+          }),
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: 'Pilihan ganda kompleks — pilih semua jawaban yang benar.',
+                italics: true,
+              }),
+            ],
+          }),
+          new Paragraph({ text: '□ A. 0,6' }),
+          new Paragraph({ text: '□ B. 35%' }),
+          new Paragraph({ text: '□ C. 60%' }),
+          new Paragraph({ text: '□ D. 6/10' }),
+          new Paragraph({ text: 'Kunci: A, C, D' }),
+          new Paragraph({ text: '' }),
           new Paragraph({ text: 'Mapel: Bahasa Indonesia' }),
           new Paragraph({
-            text: '2. Lawan kata (antonim) dari kata "hemat" adalah ...',
+            text: '3. Lawan kata (antonim) dari kata "hemat" adalah ...',
           }),
           new Paragraph({ text: 'A. Irit' }),
           new Paragraph({ text: 'B. Rajin' }),
           new Paragraph({ text: 'C. Boros' }),
           new Paragraph({ text: 'D. Cermat' }),
           new Paragraph({ text: 'Kunci: C' }),
-          new Paragraph({ text: '' }),
-          new Paragraph({ text: 'Mapel: IPAS' }),
-          new Paragraph({
-            text: '3. Proses pembuatan makanan pada tumbuhan hijau dengan bantuan cahaya matahari disebut ...',
-          }),
-          new Paragraph({ text: 'A. Respirasi' }),
-          new Paragraph({ text: 'B. Fotosintesis' }),
-          new Paragraph({ text: 'C. Evaporasi' }),
-          new Paragraph({ text: 'D. Adaptasi' }),
-          new Paragraph({ text: 'Kunci: B' }),
         ],
       },
     ],

@@ -23,7 +23,7 @@
         },
         "questionType": {
           "type": "string",
-          "enum": ["multiple_choice", "true_false_table"]
+          "enum": ["multiple_choice", "multiple_response", "true_false_table"]
         },
         "options": {
           "type": "array",
@@ -32,6 +32,10 @@
         "correctAnswer": {
           "type": "string",
           "enum": ["A", "B", "C", "D"]
+        },
+        "correctAnswers": {
+          "type": "array",
+          "description": "Daftar kunci jawaban benar untuk soal pilihan ganda kompleks."
         },
         "statements": {
           "type": "array",

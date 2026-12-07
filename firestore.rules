@@ -36,11 +36,11 @@ service cloud.firestore {
 
     function isValidQuestion(data) {
       return data.keys().hasAll(['id', 'subject', 'question', 'options', 'correctAnswer', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'subject', 'question', 'questionType', 'options', 'correctAnswer', 'statements', 'orderIndex', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'subject', 'question', 'questionType', 'options', 'correctAnswer', 'correctAnswers', 'statements', 'orderIndex', 'updatedAt'])
         && isValidId(data.id)
         && isNonEmptyString(data.subject, 80)
         && isNonEmptyString(data.question, 2000)
-        && (!('questionType' in data) || data.questionType in ['multiple_choice', 'true_false_table'])
+        && (!('questionType' in data) || data.questionType in ['multiple_choice', 'multiple_response', 'true_false_table'])
         && data.options is list
         && data.options.size() == 4
         && isNonEmptyString(data.options[0], 500)
@@ -48,6 +48,14 @@ service cloud.firestore {
         && isNonEmptyString(data.options[2], 500)
         && isNonEmptyString(data.options[3], 500)
         && data.correctAnswer in ['A', 'B', 'C', 'D']
+        && (!('correctAnswers' in data) || (
+          data.correctAnswers is list
+          && data.correctAnswers.size() >= 1
+          && data.correctAnswers.size() <= 4
+          && data.correctAnswers.hasOnly(['A', 'B', 'C', 'D'])
+          && data.correctAnswers[0] in ['A', 'B', 'C', 'D']
+        ))
+        && (!('questionType' in data) || data.questionType != 'multiple_response' || ('correctAnswers' in data && data.correctAnswers is list && data.correctAnswers.size() >= 1))
         && (!('statements' in data) || (
           data.statements is list
           && data.statements.size() >= 1

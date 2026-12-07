@@ -4,7 +4,10 @@ export const OPTION_LETTERS: OptionLetter[] = ['A', 'B', 'C', 'D'];
 
 export const ALL_SUBJECTS_VALUE = 'ALL';
 
-export type QuestionType = 'multiple_choice' | 'true_false_table';
+export type QuestionType =
+  | 'multiple_choice'
+  | 'multiple_response'
+  | 'true_false_table';
 
 export type TrueFalseValue = 'Benar' | 'Salah';
 
@@ -20,6 +23,7 @@ export interface CbtQuestion {
   questionType?: QuestionType;
   options: [string, string, string, string];
   correctAnswer: OptionLetter;
+  correctAnswers?: OptionLetter[];
   statements?: TrueFalseStatement[];
   subject: string;
   orderIndex?: number;
@@ -72,6 +76,7 @@ export interface StudentSession {
   startedAt: number;
   durationMinutes: number;
   answers: Record<string, OptionLetter>;
+  multiAnswers?: Record<string, OptionLetter[]>;
   trueFalseAnswers?: Record<string, Record<number, TrueFalseValue>>;
   doubtful: Record<string, boolean>;
 }
@@ -83,7 +88,9 @@ export interface ExamReviewItem {
   subject: string;
   options: [string, string, string, string];
   selectedAnswer?: OptionLetter;
+  selectedAnswers?: OptionLetter[];
   correctAnswer: OptionLetter;
+  correctAnswers?: OptionLetter[];
   statements?: TrueFalseStatement[];
   selectedTrueFalse?: Record<number, TrueFalseValue>;
   isCorrect: boolean;

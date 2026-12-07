@@ -194,6 +194,27 @@ export function ExamWorkspace({
     return () => window.removeEventListener('online', onOnline);
   }, [flushPendingQueue]);
 
+  useEffect(() => {
+    const hasPending =
+      Object.keys(pendingQueue).length > 0 || Object.keys(pendingFlagQueue).length > 0;
+    if (!hasPending) return;
+
+    const retryTimer = window.setInterval(() => {
+      void flushPendingQueue();
+    }, 3000);
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => {
+      window.clearInterval(retryTimer);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [pendingQueue, pendingFlagQueue, flushPendingQueue]);
+
   const saveAnswer = async (questionId: string, nextAnswer: unknown) => {
     setAnswers((prev) => {
       const copy = { ...prev };
@@ -208,13 +229,12 @@ export function ExamWorkspace({
     setSyncState('saving');
     try {
       await cbtService.saveAnswer(token, subject, questionId, nextAnswer);
-      setPendingQueue((prev) => {
-        if (!(questionId in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[questionId];
-        return copy;
-      });
-      setSyncState('saved');
+      const remainingAnswers = { ...pendingQueue };
+      delete remainingAnswers[questionId];
+      setPendingQueue(remainingAnswers);
+      const stillHasPending =
+        Object.keys(remainingAnswers).length > 0 || Object.keys(pendingFlagQueue).length > 0;
+      setSyncState(stillHasPending ? 'pending' : 'saved');
     } catch {
       setPendingQueue((prev) => ({ ...prev, [questionId]: nextAnswer }));
       setSyncState('pending');

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -19,6 +19,7 @@ import {
 import { ApiError } from '../api.ts';
 import {
   cbtService,
+  subscribeAdminStream,
   subscribeLocalSync,
   type BackendStatusInfo,
 } from '../services/cbtService.ts';
@@ -124,6 +125,7 @@ export function AdminDashboard({
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<BackendStatusInfo | null>(null);
+  const [streamConnected, setStreamConnected] = useState(false);
 
   // Admin login state
   const [loginPassword, setLoginPassword] = useState('');
@@ -141,6 +143,8 @@ export function AdminDashboard({
   const [detailData, setDetailData] = useState<AdminParticipantDetailResponse | null>(null);
   const [detailSubject, setDetailSubject] = useState<SubjectId>('matematika');
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const openDetailIdRef = useRef<number | null>(null);
+  openDetailIdRef.current = detailData?.participant.id ?? null;
 
   // Reset & Delete confirmation
   const [resetTarget, setResetTarget] = useState<{
@@ -230,13 +234,37 @@ export function AdminDashboard({
     fetchDashboard(false);
     void cbtService.getBackendStatus().then(setBackendStatus);
 
-    // Real-time auto-sync every 5 seconds + local cross-tab sync + window focus sync
-    const interval = window.setInterval(() => {
-      fetchDashboard(true);
-    }, 5000);
+    let debounceTimer: number | null = null;
+    const triggerSync = (participantId?: number) => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      debounceTimer = window.setTimeout(() => {
+        void fetchDashboard(true);
+        const activeDetailId = openDetailIdRef.current;
+        if (activeDetailId && (!participantId || participantId === activeDetailId)) {
+          void cbtService
+            .getParticipantDetail(adminToken, activeDetailId)
+            .then((fresh) => {
+              if (openDetailIdRef.current === activeDetailId) {
+                setDetailData(fresh);
+              }
+            })
+            .catch(() => {
+              // ignore transient background detail refresh error
+            });
+        }
+      }, 150);
+    };
+
+    const unsubscribeStream = subscribeAdminStream(adminToken, {
+      onSync: (ev) => triggerSync(ev.participantId),
+      onUnauthorized: onClearToken,
+      onStateChange: setStreamConnected,
+    });
 
     const unsubscribeLocal = subscribeLocalSync(() => {
-      fetchDashboard(true);
+      triggerSync();
     });
 
     const handleVisibility = () => {
@@ -247,11 +275,23 @@ export function AdminDashboard({
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      window.clearInterval(interval);
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      unsubscribeStream();
       unsubscribeLocal();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [adminToken, fetchDashboard]);
+  }, [adminToken, fetchDashboard, onClearToken]);
+
+  useEffect(() => {
+    if (!adminToken) return;
+    const pollMs = streamConnected ? 30_000 : 4_000;
+    const interval = window.setInterval(() => {
+      fetchDashboard(true);
+    }, pollMs);
+    return () => window.clearInterval(interval);
+  }, [adminToken, fetchDashboard, streamConnected]);
 
   const fetchQuestions = useCallback(async () => {
     if (!adminToken) return;
@@ -633,10 +673,16 @@ export function AdminDashboard({
         <div className="space-y-1">
           <p className="text-xs font-medium text-emerald-800">
             Dashboard Panitia · SMP Muhammadiyah Kembaran
+            {backendStatus?.persistent && (
+              <span className="text-slate-600 font-normal">
+                {' '}
+                · Penyimpanan Permanen ({backendStatus.storage === 'postgres' ? 'PostgreSQL' : 'SQLite'})
+              </span>
+            )}
             {lastSyncedAt && (
               <span className="text-slate-500 font-normal">
                 {' '}
-                · Tersinkron{' '}
+                · {streamConnected ? 'Real-time aktif' : 'Tersinkron'}{' '}
                 <span className="font-mono tabular-nums">
                   {new Date(lastSyncedAt).toLocaleTimeString('id-ID')}
                 </span>
@@ -844,7 +890,7 @@ export function AdminDashboard({
             </div>
 
             <span className="text-xs text-slate-500">
-              Data peserta tersinkron otomatis setiap 5 detik
+              Data peserta terunggah dan tersinkron otomatis secara real-time
             </span>
           </div>
 

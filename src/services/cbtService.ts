@@ -103,9 +103,119 @@ async function checkServerHealth(force = false): Promise<BackendStatusInfo> {
   }
 }
 
-async function isServerAvailable(): Promise<boolean> {
-  const status = await checkServerHealth(false);
+async function isServerAvailable(force = false): Promise<boolean> {
+  const status = await checkServerHealth(force);
   return status.connected;
+}
+
+function isLocalToken(token: string): boolean {
+  return token.startsWith('local:') || token === 'local-admin';
+}
+
+export interface AdminStreamEvent {
+  type: 'participant:login' | 'exam:start' | 'exam:answer' | 'exam:submit' | 'admin:update';
+  participantId?: number;
+  subject?: SubjectId;
+  ts: number;
+}
+
+export function subscribeAdminStream(
+  adminToken: string,
+  callbacks: {
+    onSync: (event: AdminStreamEvent) => void;
+    onUnauthorized: () => void;
+    onStateChange?: (connected: boolean) => void;
+  }
+): () => void {
+  if (!adminToken || isLocalToken(adminToken)) {
+    callbacks.onStateChange?.(false);
+    return () => {};
+  }
+
+  let closed = false;
+  let activeController: AbortController | null = null;
+  let reconnectTimer: number | null = null;
+
+  const connect = async () => {
+    if (closed) return;
+    activeController = new AbortController();
+    try {
+      const response = await fetch('/api/admin/stream', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+        signal: activeController.signal,
+      });
+
+      if (response.status === 401) {
+        callbacks.onStateChange?.(false);
+        callbacks.onUnauthorized();
+        return;
+      }
+
+      const ct = response.headers.get('content-type') ?? '';
+      if (!response.ok || !ct.includes('text/event-stream') || !response.body) {
+        throw new Error('SSE stream unavailable');
+      }
+
+      callbacks.onStateChange?.(true);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let currentEvent = 'message';
+      let currentData = '';
+
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let newlineIdx = buffer.indexOf('\n');
+        while (newlineIdx !== -1) {
+          const line = buffer.slice(0, newlineIdx).replace(/\r$/, '');
+          buffer = buffer.slice(newlineIdx + 1);
+
+          if (line === '') {
+            if (currentEvent === 'sync' && currentData) {
+              try {
+                const parsed = JSON.parse(currentData) as AdminStreamEvent;
+                callbacks.onSync(parsed);
+              } catch {
+                // ignore malformed SSE payload
+              }
+            }
+            currentEvent = 'message';
+            currentData = '';
+          } else if (line.startsWith('event:')) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            const part = line.slice(5).trim();
+            currentData = currentData ? `${currentData}\n${part}` : part;
+          }
+
+          newlineIdx = buffer.indexOf('\n');
+        }
+      }
+    } catch {
+      if (closed) return;
+    } finally {
+      callbacks.onStateChange?.(false);
+      if (!closed) {
+        reconnectTimer = window.setTimeout(() => {
+          void connect();
+        }, 2500);
+      }
+    }
+  };
+
+  void connect();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+    }
+    activeController?.abort();
+  };
 }
 
 async function sha256Hex(input: string): Promise<string> {
@@ -293,7 +403,7 @@ export const cbtService = {
     const fullName = fullNameInput.replace(/\s+/g, ' ').trim();
     const schoolName = schoolNameInput.replace(/\s+/g, ' ').trim();
 
-    if (await isServerAvailable()) {
+    if (await isServerAvailable(true)) {
       return apiRequest<{ token: string; participant: Participant }>('/api/login', {
         method: 'POST',
         body: { fullName, schoolName },
@@ -341,13 +451,13 @@ export const cbtService = {
   },
 
   async logoutParticipant(token: string): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(token)) {
       await apiRequest('/api/logout', { method: 'POST', token });
     }
   },
 
   async getSubjects(token: string): Promise<{ subjects: SubjectSummary[] }> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(token)) {
       return apiRequest<{ subjects: SubjectSummary[] }>('/api/subjects', { token });
     }
 
@@ -398,7 +508,7 @@ export const cbtService = {
   },
 
   async startExam(token: string, subject: SubjectId): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(token)) {
       await apiRequest('/api/exam/start', {
         method: 'POST',
         token,
@@ -437,7 +547,7 @@ export const cbtService = {
   },
 
   async getExamCurrent(token: string, subject: SubjectId): Promise<ExamStateResponse> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(token)) {
       return apiRequest<ExamStateResponse>(
         `/api/exam/current?subject=${encodeURIComponent(subject)}`,
         { token }
@@ -487,7 +597,7 @@ export const cbtService = {
     questionId: string,
     answer: unknown
   ): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(token)) {
       await apiRequest('/api/exam/answer', {
         method: 'PUT',
         token,
@@ -519,7 +629,7 @@ export const cbtService = {
     questionId: string,
     flagged: boolean
   ): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(token)) {
       await apiRequest('/api/exam/flag', {
         method: 'PUT',
         token,
@@ -543,7 +653,7 @@ export const cbtService = {
   },
 
   async submitExam(token: string, subject: SubjectId): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(token)) {
       await apiRequest('/api/exam/submit', {
         method: 'POST',
         token,
@@ -561,7 +671,7 @@ export const cbtService = {
   },
 
   async getResult(token: string, subject: SubjectId): Promise<ExamResultResponse> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(token)) {
       return apiRequest<ExamResultResponse>(
         `/api/result?subject=${encodeURIComponent(subject)}`,
         { token }
@@ -629,7 +739,7 @@ export const cbtService = {
 
   // Admin authentication & protected endpoints
   async getAdminStatus(): Promise<{ isDefaultPassword: boolean }> {
-    if (await isServerAvailable()) {
+    if (await isServerAvailable(true)) {
       return apiRequest<{ isDefaultPassword: boolean }>('/api/admin/status');
     }
     const store = await loadLocalStore();
@@ -637,7 +747,7 @@ export const cbtService = {
   },
 
   async loginAdmin(password: string): Promise<{ token: string; isDefaultPassword: boolean }> {
-    if (await isServerAvailable()) {
+    if (await isServerAvailable(true)) {
       return apiRequest<{ token: string; isDefaultPassword: boolean }>('/api/admin/login', {
         method: 'POST',
         body: { password },
@@ -661,7 +771,7 @@ export const cbtService = {
   },
 
   async logoutAdmin(adminToken: string): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       await apiRequest('/api/admin/logout', { method: 'POST', token: adminToken });
     }
   },
@@ -671,7 +781,7 @@ export const cbtService = {
     currentPassword: string,
     newPassword: string
   ): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       await apiRequest('/api/admin/change-password', {
         method: 'POST',
         token: adminToken,
@@ -700,7 +810,7 @@ export const cbtService = {
   },
 
   async getAdminDashboard(adminToken: string): Promise<AdminDashboardData> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       return apiRequest<AdminDashboardData>('/api/admin/participants', { token: adminToken });
     }
 
@@ -777,7 +887,7 @@ export const cbtService = {
 
 
   async resetSession(adminToken: string, participantId: number, subject: SubjectId): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       await apiRequest(`/api/admin/sessions/${participantId}/${subject}`, {
         method: 'DELETE',
         token: adminToken,
@@ -797,7 +907,7 @@ export const cbtService = {
   },
 
   async setRelease(adminToken: string, subject: SubjectId, released: boolean): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       await apiRequest('/api/admin/release', {
         method: 'POST',
         token: adminToken,
@@ -817,7 +927,7 @@ export const cbtService = {
   },
 
   async setDurationMinutes(adminToken: string, durationMinutes: number): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       await apiRequest('/api/admin/settings', {
         method: 'POST',
         token: adminToken,
@@ -839,7 +949,7 @@ export const cbtService = {
   },
 
   async getAdminQuestions(adminToken: string, subject: SubjectId): Promise<AdminQuestionItem[]> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       const res = await apiRequest<{ questions: AdminQuestionItem[] }>(
         `/api/admin/questions?subject=${encodeURIComponent(subject)}`,
         { token: adminToken }
@@ -866,7 +976,7 @@ export const cbtService = {
     adminToken: string,
     participantId: number
   ): Promise<AdminParticipantDetailResponse> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       return apiRequest<AdminParticipantDetailResponse>(
         `/api/admin/participants/${participantId}/detail`,
         { token: adminToken }
@@ -964,7 +1074,7 @@ export const cbtService = {
   },
 
   async deleteParticipant(adminToken: string, participantId: number): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       await apiRequest(`/api/admin/participants/${participantId}`, {
         method: 'DELETE',
         token: adminToken,
@@ -983,7 +1093,7 @@ export const cbtService = {
   },
 
   async downloadExportCsv(adminToken: string, subject: SubjectId | 'all'): Promise<void> {
-    if (await isServerAvailable()) {
+    if (!isLocalToken(adminToken)) {
       const response = await fetch(`/api/admin/export?subject=${encodeURIComponent(subject)}`, {
         headers: { Authorization: `Bearer ${adminToken}` },
       });

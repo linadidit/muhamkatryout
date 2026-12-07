@@ -172,12 +172,55 @@ function sanitizeCsvCell(val: unknown): string {
   return `"${neutralized.replace(/"/g, '""')}"`;
 }
 
+export interface AdminSyncEvent {
+  type:
+    | 'participant:login'
+    | 'exam:start'
+    | 'exam:answer'
+    | 'exam:submit'
+    | 'admin:update';
+  participantId?: number;
+  subject?: SubjectId;
+  ts: number;
+}
+
 export async function createApiApp(): Promise<Express> {
   await getStore();
 
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    next();
+  });
+
+  const adminStreams = new Set<Response>();
+
+  const broadcastAdminSync = (
+    type: AdminSyncEvent['type'],
+    extra?: { participantId?: number; subject?: SubjectId }
+  ) => {
+    if (adminStreams.size === 0) return;
+    const payload: AdminSyncEvent = {
+      type,
+      participantId: extra?.participantId,
+      subject: extra?.subject,
+      ts: Date.now(),
+    };
+    const msg = `event: sync\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const streamRes of Array.from(adminStreams)) {
+      try {
+        if (!streamRes.writableEnded) {
+          streamRes.write(msg);
+        } else {
+          adminStreams.delete(streamRes);
+        }
+      } catch {
+        adminStreams.delete(streamRes);
+      }
+    }
+  };
 
   const requireParticipant = asyncHandler(
     async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -255,6 +298,7 @@ export async function createApiApp(): Promise<Express> {
       const tokenHash = hashSha256(rawToken);
       const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
       await store.createAuthToken(tokenHash, participant.id, expiresAt);
+      broadcastAdminSync('participant:login', { participantId: participant.id });
 
       res.json({
         token: rawToken,
@@ -380,6 +424,7 @@ export async function createApiApp(): Promise<Express> {
       const durationSeconds = Number(await store.getSetting('exam_duration_seconds', '5400')) || 5400;
       const endsAt = now + durationSeconds * 1000;
       const created = await store.createExamSession(p.id, subject, now, endsAt);
+      broadcastAdminSync('exam:start', { participantId: p.id, subject });
 
       res.json({
         sessionId: created.id,
@@ -496,11 +541,13 @@ export async function createApiApp(): Promise<Express> {
 
       if (isBlankAnswer(q.question_type, answer)) {
         await store.deleteAnswer(session.id, questionId);
+        broadcastAdminSync('exam:answer', { participantId: p.id, subject });
         res.json({ savedAt: now, cleared: true });
         return;
       }
 
       await store.upsertAnswer(session.id, questionId, JSON.stringify(answer), now);
+      broadcastAdminSync('exam:answer', { participantId: p.id, subject });
       res.json({ savedAt: now, cleared: false });
     })
   );
@@ -564,6 +611,7 @@ export async function createApiApp(): Promise<Express> {
       }
 
       const finalized = await gradeAndFinalizeSession(store, session);
+      broadcastAdminSync('exam:submit', { participantId: p.id, subject });
       res.json({
         subject,
         submittedAt: finalized.submitted_at,
@@ -749,6 +797,31 @@ export async function createApiApp(): Promise<Express> {
       res.json({ ok: true });
     })
   );
+
+  app.get('/api/admin/stream', requireAdmin, (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    adminStreams.add(res);
+    res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      if (res.writableEnded) {
+        clearInterval(keepAlive);
+        adminStreams.delete(res);
+        return;
+      }
+      res.write(`: keepalive ${Date.now()}\n\n`);
+    }, 20_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      adminStreams.delete(res);
+    });
+  });
 
   app.get(
     '/api/admin/participants',
@@ -974,6 +1047,7 @@ export async function createApiApp(): Promise<Express> {
         res.status(404).json({ error: 'Peserta tidak ditemukan.' });
         return;
       }
+      broadcastAdminSync('admin:update', { participantId });
       res.json({ ok: true });
     })
   );
@@ -991,6 +1065,7 @@ export async function createApiApp(): Promise<Express> {
 
       const store = await getStore();
       await store.resetExamSession(participantId, subject);
+      broadcastAdminSync('admin:update', { participantId, subject });
       res.json({ ok: true });
     })
   );
@@ -1008,6 +1083,7 @@ export async function createApiApp(): Promise<Express> {
 
       const store = await getStore();
       await store.setSetting(`${subject}_released`, released ? '1' : '0');
+      broadcastAdminSync('admin:update', { subject });
       res.json({ ok: true, subject, released });
     })
   );
@@ -1024,6 +1100,7 @@ export async function createApiApp(): Promise<Express> {
       const seconds = Math.round(durationMinutes * 60);
       const store = await getStore();
       await store.setSetting('exam_duration_seconds', String(seconds));
+      broadcastAdminSync('admin:update');
       res.json({ ok: true, examDurationSeconds: seconds });
     })
   );

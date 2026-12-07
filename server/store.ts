@@ -564,7 +564,7 @@ class PostgresStore implements CbtStore {
       `
       UPDATE exam_sessions
       SET submitted_at = $1, score = $2, correct_count = $3, wrong_count = $4, blank_count = $5
-      WHERE id = $6
+      WHERE id = $6 AND submitted_at IS NULL
       `,
       [submittedAt, score, correctCount, wrongCount, blankCount, sessionId]
     );
@@ -1065,7 +1065,7 @@ class SqliteStore implements CbtStore {
         `
         UPDATE exam_sessions
         SET submitted_at = ?, score = ?, correct_count = ?, wrong_count = ?, blank_count = ?
-        WHERE id = ?
+        WHERE id = ? AND submitted_at IS NULL
         `
       )
       .run(submittedAt, score, correctCount, wrongCount, blankCount, sessionId);
@@ -1352,7 +1352,7 @@ class MemoryStore implements CbtStore {
     blankCount: number
   ): Promise<void> {
     const s = this.sessions.find((item) => item.id === sessionId);
-    if (s) {
+    if (s && s.submitted_at === null) {
       s.submitted_at = submittedAt;
       s.score = score;
       s.correct_count = correctCount;

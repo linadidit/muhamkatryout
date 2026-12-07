@@ -1,0 +1,158 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isValidQuestion(data) {
+      return data.keys().hasAll(['id', 'subject', 'question', 'options', 'correctAnswer', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'subject', 'question', 'options', 'correctAnswer', 'orderIndex', 'updatedAt'])
+        && isValidId(data.id)
+        && isNonEmptyString(data.subject, 80)
+        && isNonEmptyString(data.question, 2000)
+        && data.options is list
+        && data.options.size() == 4
+        && isNonEmptyString(data.options[0], 500)
+        && isNonEmptyString(data.options[1], 500)
+        && isNonEmptyString(data.options[2], 500)
+        && isNonEmptyString(data.options[3], 500)
+        && data.correctAnswer in ['A', 'B', 'C', 'D']
+        && (!('orderIndex' in data) || (data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 10000))
+        && isNonEmptyString(data.updatedAt, 64);
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['durationMinutes', 'defaultSeeded', 'updatedAt'])
+        && data.keys().hasOnly(['appTitle', 'durationMinutes', 'defaultSeeded', 'updatedAt'])
+        && (!('appTitle' in data) || isNonEmptyString(data.appTitle, 100))
+        && data.durationMinutes is number
+        && data.durationMinutes >= 1
+        && data.durationMinutes <= 300
+        && data.defaultSeeded is bool
+        && isNonEmptyString(data.updatedAt, 64);
+    }
+
+    function isValidActiveSession(data) {
+      return data.keys().hasAll([
+          'id', 'studentName', 'schoolName', 'identityKey',
+          'selectedSubject', 'startedAt', 'durationMinutes',
+          'answeredCount', 'doubtfulCount', 'totalQuestions',
+          'status', 'lastUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentName', 'schoolName', 'identityKey',
+          'selectedSubject', 'startedAt', 'durationMinutes',
+          'answeredCount', 'doubtfulCount', 'totalQuestions',
+          'status', 'lastUpdatedAt'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.studentName, 120)
+        && isNonEmptyString(data.schoolName, 160)
+        && isNonEmptyString(data.identityKey, 280)
+        && isNonEmptyString(data.selectedSubject, 80)
+        && data.startedAt is number
+        && data.startedAt > 0
+        && data.durationMinutes is number
+        && data.durationMinutes >= 1
+        && data.durationMinutes <= 300
+        && data.answeredCount is number
+        && data.answeredCount >= 0
+        && data.answeredCount <= 500
+        && data.doubtfulCount is number
+        && data.doubtfulCount >= 0
+        && data.doubtfulCount <= 500
+        && data.totalQuestions is number
+        && data.totalQuestions >= 1
+        && data.totalQuestions <= 500
+        && data.status == 'in_progress'
+        && isNonEmptyString(data.lastUpdatedAt, 64);
+    }
+
+    function isValidResult(data) {
+      return data.keys().hasAll([
+          'id', 'studentName', 'schoolName', 'identityKey',
+          'subject', 'score', 'correctCount', 'wrongCount',
+          'totalQuestions', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentName', 'schoolName', 'identityKey',
+          'subject', 'score', 'correctCount', 'wrongCount',
+          'totalQuestions', 'submittedAt'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.studentName, 120)
+        && isNonEmptyString(data.schoolName, 160)
+        && isNonEmptyString(data.identityKey, 280)
+        && isNonEmptyString(data.subject, 80)
+        && data.score is number
+        && data.score >= 0
+        && data.score <= 100
+        && data.correctCount is number
+        && data.correctCount >= 0
+        && data.correctCount <= 500
+        && data.wrongCount is number
+        && data.wrongCount >= 0
+        && data.wrongCount <= 500
+        && data.totalQuestions is number
+        && data.totalQuestions >= 1
+        && data.totalQuestions <= 500
+        && isNonEmptyString(data.submittedAt, 64);
+    }
+
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId);
+      allow list: if true;
+      allow create: if isValidId(questionId) && isValidQuestion(incoming()) && incoming().id == questionId;
+      allow update: if isValidId(questionId) && isValidQuestion(incoming()) && incoming().id == existing().id;
+      allow delete: if isValidId(questionId);
+    }
+
+    match /settings/{settingId} {
+      allow get: if settingId == 'exam';
+      allow list: if false;
+      allow create, update: if settingId == 'exam' && isValidSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /active_sessions/{sessionId} {
+      allow get: if isValidId(sessionId);
+      allow list: if true;
+      allow create: if isValidId(sessionId) && isValidActiveSession(incoming()) && incoming().id == sessionId;
+      allow update: if isValidId(sessionId)
+        && isValidActiveSession(incoming())
+        && incoming().id == existing().id
+        && incoming().identityKey == existing().identityKey
+        && incoming().diff(existing()).affectedKeys().hasOnly(['answeredCount', 'doubtfulCount', 'lastUpdatedAt']);
+      allow delete: if isValidId(sessionId);
+    }
+
+    match /results/{resultId} {
+      allow get: if isValidId(resultId);
+      allow list: if true;
+      allow create: if isValidId(resultId) && isValidResult(incoming()) && incoming().id == resultId;
+      allow update: if false;
+      allow delete: if isValidId(resultId);
+    }
+  }
+}

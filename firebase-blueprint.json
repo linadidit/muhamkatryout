@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "Question": {
+      "title": "Question",
+      "description": "Soal pilihan ganda ujian SD/MI yang tersimpan di bank soal.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "options": {
+          "type": "array",
+          "description": "Empat pilihan jawaban A, B, C, D."
+        },
+        "correctAnswer": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D"]
+        },
+        "orderIndex": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "subject", "question", "options", "correctAnswer", "updatedAt"]
+    },
+    "ExamSettings": {
+      "title": "ExamSettings",
+      "description": "Pengaturan global ujian seperti judul aplikasi dan durasi waktu pengerjaan.",
+      "type": "object",
+      "properties": {
+        "appTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "defaultSeeded": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["durationMinutes", "defaultSeeded", "updatedAt"]
+    },
+    "ActiveSession": {
+      "title": "ActiveSession",
+      "description": "Status peserta yang sedang mengerjakan ujian secara real-time.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "identityKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 280
+        },
+        "selectedSubject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "startedAt": {
+          "type": "number"
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "answeredCount": {
+          "type": "number"
+        },
+        "doubtfulCount": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_progress"]
+        },
+        "lastUpdatedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "studentName",
+        "schoolName",
+        "identityKey",
+        "selectedSubject",
+        "startedAt",
+        "durationMinutes",
+        "answeredCount",
+        "doubtfulCount",
+        "totalQuestions",
+        "status",
+        "lastUpdatedAt"
+      ]
+    },
+    "ExamResult": {
+      "title": "ExamResult",
+      "description": "Rekap nilai akhir peserta ujian SD/MI.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "identityKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 280
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "score": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "wrongCount": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "submittedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "studentName",
+        "schoolName",
+        "identityKey",
+        "subject",
+        "score",
+        "correctCount",
+        "wrongCount",
+        "totalQuestions",
+        "submittedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Bank soal CBT SD/MI yang disinkronkan ke semua perangkat."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ExamSettings" },
+      "description": "Pengaturan durasi ujian dan status inisialisasi default."
+    },
+    "/active_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ActiveSession" },
+      "description": "Daftar peserta yang sedang mengerjakan ujian secara real-time."
+    },
+    "/results/{resultId}": {
+      "schema": { "$ref": "#/entities/ExamResult" },
+      "description": "Rekap nilai ujian seluruh peserta."
+    }
+  }
+}

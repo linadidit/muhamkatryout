@@ -1,0 +1,1274 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Download,
+  Edit3,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  Lock,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import {
+  ALL_SUBJECTS_VALUE,
+  OPTION_LETTERS,
+  type ActiveExamSession,
+  type AppRoute,
+  type CbtQuestion,
+  type CbtResult,
+  type OptionLetter,
+} from '../types/cbt';
+import {
+  DEFAULT_GURU_PIN,
+  exportResultsToCsv,
+  exportResultsToExcel,
+  formatDateTimeId,
+  isGuruUnlocked,
+  setGuruUnlocked,
+} from '../lib/storage';
+import {
+  DEFAULT_APP_TITLE,
+  DEFAULT_EXAM_DURATION_MINUTES,
+  clearAllResultsDocs,
+  deleteActiveSessionDoc,
+  deleteQuestionDoc,
+  deleteResultDoc,
+  ensureDefaultExamData,
+  resetQuestionsToDefault,
+  subscribeActiveSessions,
+  subscribeExamSettings,
+  subscribeQuestions,
+  subscribeResults,
+  updateExamSettings,
+  upsertQuestion,
+} from '../lib/firestoreSync';
+import { ConfirmModal } from '../components/ConfirmModal';
+
+interface GuruPageProps {
+  onNavigate: (route: AppRoute) => void;
+}
+
+const PRESET_SUBJECTS = [
+  'Matematika',
+  'Bahasa Indonesia',
+  'IPAS',
+  'PPKn',
+  'Pendidikan Agama',
+  'Bahasa Inggris',
+  'Seni Budaya',
+];
+
+type GuruTab = 'questions' | 'live' | 'results';
+
+export function GuruPage({ onNavigate }: GuruPageProps) {
+  const [mounted, setMounted] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [pinError, setPinError] = useState('');
+
+  const [activeTab, setActiveTab] = useState<GuruTab>('questions');
+  const [questions, setQuestions] = useState<CbtQuestion[]>([]);
+  const [activeSessions, setActiveSessions] = useState<ActiveExamSession[]>([]);
+  const [results, setResults] = useState<CbtResult[]>([]);
+
+  // Exam title & duration settings
+  const [titleInput, setTitleInput] = useState<string>(DEFAULT_APP_TITLE);
+  const [savedTitle, setSavedTitle] = useState<string>(DEFAULT_APP_TITLE);
+  const [durationInput, setDurationInput] = useState<string>(
+    String(DEFAULT_EXAM_DURATION_MINUTES)
+  );
+  const [savedDuration, setSavedDuration] = useState<number>(
+    DEFAULT_EXAM_DURATION_MINUTES
+  );
+  const [durationError, setDurationError] = useState('');
+  const [durationFeedback, setDurationFeedback] = useState('');
+  const [savingDuration, setSavingDuration] = useState(false);
+
+  // Question form state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingOrderIndex, setEditingOrderIndex] = useState<number | undefined>(
+    undefined
+  );
+  const [subject, setSubject] = useState('Matematika');
+  const [questionText, setQuestionText] = useState('');
+  const [optionA, setOptionA] = useState('');
+  const [optionB, setOptionB] = useState('');
+  const [optionC, setOptionC] = useState('');
+  const [optionD, setOptionD] = useState('');
+  const [correctAnswer, setCorrectAnswer] = useState<OptionLetter>('A');
+  const [formError, setFormError] = useState('');
+  const [formFeedback, setFormFeedback] = useState('');
+  const [savingQuestion, setSavingQuestion] = useState(false);
+
+  // Filters
+  const [subjectFilter, setSubjectFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [schoolFilter, setSchoolFilter] = useState('ALL');
+
+  // Confirmation dialogs
+  const [deleteQuestionTarget, setDeleteQuestionTarget] =
+    useState<CbtQuestion | null>(null);
+  const [deleteSessionTarget, setDeleteSessionTarget] =
+    useState<ActiveExamSession | null>(null);
+  const [deleteResultTarget, setDeleteResultTarget] =
+    useState<CbtResult | null>(null);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isClearResultsModalOpen, setIsClearResultsModalOpen] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+    setUnlocked(isGuruUnlocked());
+  }, []);
+
+  useEffect(() => {
+    if (!mounted || !unlocked) return;
+
+    void ensureDefaultExamData();
+
+    const unsubQuestions = subscribeQuestions((list) => {
+      setQuestions(list);
+    });
+    const unsubSettings = subscribeExamSettings((settings) => {
+      const nextTitle = settings.appTitle?.trim() || DEFAULT_APP_TITLE;
+      setSavedTitle(nextTitle);
+      setTitleInput(nextTitle);
+      setSavedDuration(settings.durationMinutes);
+      setDurationInput(String(settings.durationMinutes));
+    });
+    const unsubSessions = subscribeActiveSessions((sessions) => {
+      setActiveSessions(sessions);
+    });
+    const unsubResults = subscribeResults((list) => {
+      setResults(list);
+    });
+
+    return () => {
+      unsubQuestions();
+      unsubSettings();
+      unsubSessions();
+      unsubResults();
+    };
+  }, [mounted, unlocked]);
+
+  const handleUnlock = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pinInput.trim() === DEFAULT_GURU_PIN) {
+      setGuruUnlocked(true);
+      setUnlocked(true);
+      setPinError('');
+    } else {
+      setPinError('PIN tidak sesuai. Silakan coba lagi.');
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedTitle = titleInput.trim();
+    if (!trimmedTitle) {
+      setDurationError('Judul ujian wajib diisi.');
+      return;
+    }
+
+    const parsed = Number(durationInput);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 300) {
+      setDurationError('Masukkan durasi ujian antara 1 hingga 300 menit.');
+      return;
+    }
+
+    setSavingDuration(true);
+    setDurationError('');
+    try {
+      await updateExamSettings({
+        appTitle: trimmedTitle,
+        durationMinutes: parsed,
+      });
+      setDurationFeedback(
+        `Pengaturan disimpan: "${trimmedTitle}" (${Math.round(parsed)} menit).`
+      );
+      window.setTimeout(() => setDurationFeedback(''), 3000);
+    } catch {
+      setDurationError(
+        'Gagal menyimpan pengaturan ujian. Periksa koneksi internet.'
+      );
+    } finally {
+      setSavingDuration(false);
+    }
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setEditingOrderIndex(undefined);
+    setSubject('Matematika');
+    setQuestionText('');
+    setOptionA('');
+    setOptionB('');
+    setOptionC('');
+    setOptionD('');
+    setCorrectAnswer('A');
+    setFormError('');
+  };
+
+  const handleSaveQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedSubject = subject.trim();
+    const trimmedQuestion = questionText.trim();
+    const opts: [string, string, string, string] = [
+      optionA.trim(),
+      optionB.trim(),
+      optionC.trim(),
+      optionD.trim(),
+    ];
+
+    if (!trimmedSubject || !trimmedQuestion || opts.some((o) => !o)) {
+      setFormError(
+        'Mata pelajaran, pertanyaan, dan seluruh opsi A, B, C, D wajib diisi.'
+      );
+      return;
+    }
+
+    setSavingQuestion(true);
+    setFormError('');
+
+    try {
+      const nextOrderIndex =
+        editingId && editingOrderIndex !== undefined
+          ? editingOrderIndex
+          : questions.reduce((max, q) => Math.max(max, q.orderIndex ?? 0), -1) +
+            1;
+
+      const payload: CbtQuestion = {
+        id:
+          editingId ||
+          `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        subject: trimmedSubject,
+        question: trimmedQuestion,
+        options: opts,
+        correctAnswer,
+        orderIndex: nextOrderIndex,
+      };
+
+      await upsertQuestion(payload);
+      setFormFeedback(
+        editingId
+          ? 'Perubahan soal berhasil disinkronkan.'
+          : 'Soal baru berhasil ditambahkan dan disinkronkan.'
+      );
+      resetForm();
+      window.setTimeout(() => setFormFeedback(''), 3000);
+    } catch {
+      setFormError('Gagal menyimpan soal ke sistem. Coba lagi.');
+    } finally {
+      setSavingQuestion(false);
+    }
+  };
+
+  const handleStartEdit = (q: CbtQuestion) => {
+    setEditingId(q.id);
+    setEditingOrderIndex(q.orderIndex);
+    setSubject(q.subject);
+    setQuestionText(q.question);
+    setOptionA(q.options[0]);
+    setOptionB(q.options[1]);
+    setOptionC(q.options[2]);
+    setOptionD(q.options[3]);
+    setCorrectAnswer(q.correctAnswer);
+    setFormError('');
+    setFormFeedback('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleConfirmDeleteQuestion = async () => {
+    if (!deleteQuestionTarget) return;
+    const target = deleteQuestionTarget;
+    setDeleteQuestionTarget(null);
+    await deleteQuestionDoc(target.id);
+    if (editingId === target.id) {
+      resetForm();
+    }
+  };
+
+  const handleConfirmResetDefaults = async () => {
+    setIsResetModalOpen(false);
+    await resetQuestionsToDefault();
+    resetForm();
+    setSubjectFilter('ALL');
+    setFormFeedback('Bank soal berhasil dikembalikan ke soal bawaan.');
+    window.setTimeout(() => setFormFeedback(''), 3000);
+  };
+
+  const handleConfirmDeleteSession = async () => {
+    if (!deleteSessionTarget) return;
+    const target = deleteSessionTarget;
+    setDeleteSessionTarget(null);
+    await deleteActiveSessionDoc(target.id);
+  };
+
+  const handleConfirmDeleteSingleResult = async () => {
+    if (!deleteResultTarget) return;
+    const target = deleteResultTarget;
+    setDeleteResultTarget(null);
+    await deleteResultDoc(target.id);
+  };
+
+  const handleConfirmClearResults = async () => {
+    setIsClearResultsModalOpen(false);
+    await clearAllResultsDocs();
+    setSchoolFilter('ALL');
+    setSearchQuery('');
+  };
+
+  const availableSubjects = useMemo(
+    () => Array.from(new Set(questions.map((q) => q.subject))),
+    [questions]
+  );
+
+  const subjectInputSuggestions = useMemo(
+    () => Array.from(new Set([...PRESET_SUBJECTS, ...availableSubjects])),
+    [availableSubjects]
+  );
+
+  const filteredQuestions = useMemo(() => {
+    if (subjectFilter === 'ALL') return questions;
+    return questions.filter((q) => q.subject === subjectFilter);
+  }, [questions, subjectFilter]);
+
+  const uniqueSchools = useMemo(
+    () =>
+      Array.from(new Set(results.map((r) => r.schoolName))).sort((a, b) =>
+        a.localeCompare(b, 'id')
+      ),
+    [results]
+  );
+
+  const filteredResults = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return results.filter((r) => {
+      const matchesSchool =
+        schoolFilter === 'ALL' || r.schoolName === schoolFilter;
+      const matchesSearch =
+        !query ||
+        r.studentName.toLowerCase().includes(query) ||
+        r.schoolName.toLowerCase().includes(query) ||
+        (r.subject || '').toLowerCase().includes(query);
+      return matchesSchool && matchesSearch;
+    });
+  }, [results, schoolFilter, searchQuery]);
+
+  if (!mounted) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <p className="text-base font-medium text-slate-600">
+          Memuat Panel Guru...
+        </p>
+      </div>
+    );
+  }
+
+  if (!unlocked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-600">
+              <Lock className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h1 className="font-display text-xl font-bold text-slate-900">
+                Verifikasi PIN Guru
+              </h1>
+              <p className="text-sm text-slate-500">
+                Masukkan PIN untuk membuka Panel Guru
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleUnlock} className="mt-6 space-y-4">
+            <div>
+              <label
+                htmlFor="direct-guru-pin"
+                className="mb-1.5 block text-sm font-semibold text-slate-700"
+              >
+                PIN Guru
+              </label>
+              <div className="relative">
+                <input
+                  id="direct-guru-pin"
+                  type={showPin ? 'text' : 'password'}
+                  inputMode="numeric"
+                  value={pinInput}
+                  onChange={(e) => {
+                    setPinInput(e.target.value);
+                    if (pinError) setPinError('');
+                  }}
+                  placeholder="Masukkan 4 digit PIN"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 pr-12 text-lg font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPin((prev) => !prev)}
+                  aria-label={showPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
+                  className="absolute inset-y-0 right-0 flex items-center px-3.5 text-slate-400 hover:text-slate-700"
+                >
+                  {showPin ? (
+                    <EyeOff className="h-5 w-5" />
+                  ) : (
+                    <Eye className="h-5 w-5" />
+                  )}
+                </button>
+              </div>
+              {pinError && (
+                <p className="mt-2 text-sm font-medium text-rose-600" role="alert">
+                  {pinError}
+                </p>
+              )}
+              <p className="mt-2 text-xs text-slate-500">
+                PIN bawaan:{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  1234
+                </span>
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('/')}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Halaman Awal</span>
+              </button>
+              <button
+                type="submit"
+                className="min-h-[44px] rounded-xl bg-sky-600 px-5 py-2 text-sm font-semibold text-white hover:bg-sky-700 whitespace-nowrap shrink-0"
+              >
+                Buka Panel
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      {/* Top Bar */}
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-4 py-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-600 text-white">
+              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <span className="font-display text-lg font-bold text-slate-900 whitespace-nowrap shrink-0">
+              Panel Guru
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Halaman Awal</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+        {/* Header Summary & Segmented Tab Bar */}
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-6 lg:flex-row lg:items-end">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-slate-900 sm:text-3xl">
+              {savedTitle}
+            </h1>
+            <p className="mt-1 text-sm text-slate-600 tabular-nums">
+              <span>{questions.length} Soal</span>
+              <span aria-hidden="true"> · </span>
+              <span>Durasi {savedDuration} Menit</span>
+              <span aria-hidden="true"> · </span>
+              <span>{activeSessions.length} Sedang Ujian</span>
+              <span aria-hidden="true"> · </span>
+              <span>{results.length} Selesai</span>
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Menu Panel Guru"
+            className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 self-start lg:self-auto"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'questions'}
+              onClick={() => setActiveTab('questions')}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'questions'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BookOpen className="h-4 w-4" aria-hidden="true" />
+              <span>Waktu &amp; Bank Soal</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'live'}
+              onClick={() => setActiveTab('live')}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'live'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Activity className="h-4 w-4" aria-hidden="true" />
+              <span>Sedang Ujian ({activeSessions.length})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'results'}
+              onClick={() => setActiveTab('results')}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'results'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardList className="h-4 w-4" aria-hidden="true" />
+              <span>Rekap Nilai ({results.length})</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Tab 1: Duration & Question Bank */}
+        {activeTab === 'questions' && (
+          <div className="mt-8 space-y-6">
+            {/* Exam Title & Duration Editor Card */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              <form
+                onSubmit={(e) => void handleSaveSettings(e)}
+                className="space-y-4"
+              >
+                <div className="flex items-start gap-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-600">
+                    <Clock className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900">
+                      Pengaturan Judul &amp; Waktu Ujian
+                    </h2>
+                    <p className="text-sm text-slate-600">
+                      Ubah judul aplikasi ujian dan durasi pengerjaan yang langsung
+                      tersinkron ke semua perangkat peserta.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-3 pt-1 md:flex-row md:items-end">
+                  <div className="flex-1">
+                    <label
+                      htmlFor="exam-app-title"
+                      className="mb-1.5 block text-sm font-semibold text-slate-700"
+                    >
+                      Judul Aplikasi Ujian
+                    </label>
+                    <input
+                      id="exam-app-title"
+                      type="text"
+                      maxLength={100}
+                      value={titleInput}
+                      onChange={(e) => {
+                        setTitleInput(e.target.value);
+                        if (durationError) setDurationError('');
+                      }}
+                      placeholder="Contoh: Ujian Pintar SD/MI"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="duration-minutes"
+                      className="mb-1.5 block text-sm font-semibold text-slate-700 whitespace-nowrap"
+                    >
+                      Durasi (Menit)
+                    </label>
+                    <input
+                      id="duration-minutes"
+                      type="number"
+                      min={1}
+                      max={300}
+                      value={durationInput}
+                      onChange={(e) => {
+                        setDurationInput(e.target.value);
+                        if (durationError) setDurationError('');
+                      }}
+                      className="w-28 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center font-mono text-sm font-bold text-slate-900 tabular-nums focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingDuration}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-sky-700 disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    <Save className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {savingDuration ? 'Menyimpan...' : 'Simpan Pengaturan'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+
+              {durationError && (
+                <p className="mt-3 text-sm font-medium text-rose-600" role="alert">
+                  {durationError}
+                </p>
+              )}
+              {durationFeedback && (
+                <p
+                  className="mt-3 text-sm font-medium text-emerald-700"
+                  role="status"
+                >
+                  {durationFeedback}
+                </p>
+              )}
+            </section>
+
+            {/* Question Bank Grid */}
+            <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
+              {/* Left: Add / Edit Question Form */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-5">
+                <div className="border-b border-slate-100 pb-4">
+                  <h2 className="font-display text-lg font-bold text-slate-900">
+                    {editingId ? 'Edit Soal Ujian' : 'Tambah Soal Baru'}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Perubahan soal otomatis tersinkron ke semua perangkat siswa.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => void handleSaveQuestion(e)}
+                  className="mt-5 space-y-4"
+                >
+                  {formError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-medium text-rose-700"
+                    >
+                      {formError}
+                    </div>
+                  )}
+
+                  {formFeedback && (
+                    <div
+                      role="status"
+                      className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-800"
+                    >
+                      {formFeedback}
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="q-subject"
+                      className="mb-1.5 block text-sm font-semibold text-slate-800"
+                    >
+                      Mata Pelajaran
+                    </label>
+                    <input
+                      id="q-subject"
+                      type="text"
+                      list="subject-suggestions"
+                      value={subject}
+                      onChange={(e) => {
+                        setSubject(e.target.value);
+                        if (formError) setFormError('');
+                      }}
+                      placeholder="Pilih atau ketik nama mata pelajaran"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                    />
+                    <datalist id="subject-suggestions">
+                      {subjectInputSuggestions.map((sub) => (
+                        <option key={sub} value={sub} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="q-text"
+                      className="mb-1.5 block text-sm font-semibold text-slate-800"
+                    >
+                      Pertanyaan
+                    </label>
+                    <textarea
+                      id="q-text"
+                      rows={3}
+                      value={questionText}
+                      onChange={(e) => {
+                        setQuestionText(e.target.value);
+                        if (formError) setFormError('');
+                      }}
+                      placeholder="Tuliskan soal dengan bahasa yang jelas untuk siswa SD/MI..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                    />
+                  </div>
+
+                  <div className="space-y-3">
+                    <p className="text-sm font-semibold text-slate-800">
+                      Pilihan Jawaban
+                    </p>
+                    {[
+                      { letter: 'A' as const, val: optionA, set: setOptionA },
+                      { letter: 'B' as const, val: optionB, set: setOptionB },
+                      { letter: 'C' as const, val: optionC, set: setOptionC },
+                      { letter: 'D' as const, val: optionD, set: setOptionD },
+                    ].map((opt) => (
+                      <div key={opt.letter} className="flex items-center gap-2.5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-sm font-bold text-slate-700">
+                          {opt.letter}
+                        </span>
+                        <input
+                          type="text"
+                          aria-label={`Opsi ${opt.letter}`}
+                          value={opt.val}
+                          onChange={(e) => {
+                            opt.set(e.target.value);
+                            if (formError) setFormError('');
+                          }}
+                          placeholder={`Isi pilihan ${opt.letter}`}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  <div>
+                    <span className="mb-2 block text-sm font-semibold text-slate-800">
+                      Kunci Jawaban Benar
+                    </span>
+                    <div className="grid grid-cols-4 gap-2">
+                      {OPTION_LETTERS.map((letter) => (
+                        <button
+                          key={letter}
+                          type="button"
+                          onClick={() => setCorrectAnswer(letter)}
+                          className={`min-h-[42px] rounded-xl border text-sm font-bold transition-colors ${
+                            correctAnswer === letter
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {letter}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 pt-2">
+                    <button
+                      type="submit"
+                      disabled={savingQuestion}
+                      className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-sky-700 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>
+                        {savingQuestion
+                          ? 'Menyimpan...'
+                          : editingId
+                            ? 'Simpan Perubahan'
+                            : 'Tambah Soal'}
+                      </span>
+                    </button>
+                    {editingId && (
+                      <button
+                        type="button"
+                        onClick={resetForm}
+                        className="min-h-[46px] rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      >
+                        Batal
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </section>
+
+              {/* Right: Saved Questions List */}
+              <section className="space-y-4 lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="font-display text-lg font-bold text-slate-900">
+                      Bank Soal ({filteredQuestions.length})
+                    </h2>
+                    <select
+                      aria-label="Filter mata pelajaran"
+                      value={subjectFilter}
+                      onChange={(e) => setSubjectFilter(e.target.value)}
+                      className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-sky-600 focus:outline-none"
+                    >
+                      <option value="ALL">Semua Mapel</option>
+                      {availableSubjects.map((sub) => (
+                        <option key={sub} value={sub}>
+                          {sub}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsResetModalOpen(true)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100 whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset ke Soal Default</span>
+                  </button>
+                </div>
+
+                {filteredQuestions.length === 0 ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+                    <BookOpen
+                      className="mx-auto h-10 w-10 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <p className="mt-3 font-display text-lg font-bold text-slate-900">
+                      Belum Ada Soal
+                    </p>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Tambahkan soal baru melalui formulir di samping atau klik
+                      Reset ke Soal Default.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    {filteredQuestions.map((q, index) => (
+                      <article
+                        key={q.id}
+                        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <p className="text-xs font-semibold text-slate-500">
+                            <span className="text-sky-700">Soal {index + 1}</span>
+                            <span aria-hidden="true"> · </span>
+                            <span>{q.subject}</span>
+                          </p>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(q)}
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 whitespace-nowrap"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteQuestionTarget(q)}
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-50 whitespace-nowrap"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Hapus</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="mt-2.5 text-base font-semibold leading-relaxed text-slate-900">
+                          {q.question}
+                        </p>
+
+                        <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {OPTION_LETTERS.map((letter, optIdx) => {
+                            const isKey = q.correctAnswer === letter;
+                            return (
+                              <div
+                                key={letter}
+                                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm ${
+                                  isKey
+                                    ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-950'
+                                    : 'border-slate-200 bg-slate-50/70 text-slate-700'
+                                }`}
+                              >
+                                <span className="truncate">
+                                  <span className="font-bold">{letter}.</span>{' '}
+                                  {q.options[optIdx]}
+                                </span>
+                                {isKey && (
+                                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-700">
+                                    <CheckCircle2
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Kunci</span>
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Real-Time Active Examinees Monitoring */}
+        {activeTab === 'live' && (
+          <section className="mt-8 space-y-5">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Pemantauan Peserta Sedang Ujian (Real-Time)
+              </h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Daftar ini terhubung otomatis dengan semua perangkat peserta. Saat
+                siswa mendaftar dan mulai mengerjakan soal, namanya langsung
+                muncul di sini beserta progres jawabannya.
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {activeSessions.length === 0 ? (
+                <div className="p-12 text-center">
+                  <Activity
+                    className="mx-auto h-11 w-11 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <p className="mt-3 font-display text-lg font-bold text-slate-900">
+                    Belum Ada Peserta yang Sedang Ujian
+                  </p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Peserta yang baru memulai ujian dari perangkat mana pun akan
+                    langsung tampil di daftar ini.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">
+                        <th className="px-4 py-3.5">No</th>
+                        <th className="px-4 py-3.5">Nama Siswa</th>
+                        <th className="px-4 py-3.5">Asal Sekolah</th>
+                        <th className="px-4 py-3.5">Mata Pelajaran</th>
+                        <th className="px-4 py-3.5 text-center">Progres Jawaban</th>
+                        <th className="px-4 py-3.5">Mulai Ujian</th>
+                        <th className="px-4 py-3.5 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {activeSessions.map((sess, idx) => (
+                        <tr
+                          key={sess.id}
+                          className="transition-colors hover:bg-slate-50/80"
+                        >
+                          <td className="px-4 py-3.5 font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="px-4 py-3.5 font-semibold text-slate-900">
+                            {sess.studentName}
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-700">
+                            {sess.schoolName}
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-700">
+                            {sess.selectedSubject === ALL_SUBJECTS_VALUE
+                              ? 'Semua Mata Pelajaran'
+                              : sess.selectedSubject}
+                          </td>
+                          <td className="px-4 py-3.5 text-center font-mono text-xs font-semibold tabular-nums">
+                            <span className="text-sky-700">
+                              {sess.answeredCount}/{sess.totalQuestions} Dijawab
+                            </span>
+                            {sess.doubtfulCount > 0 && (
+                              <span className="text-amber-700">
+                                {' '}
+                                · {sess.doubtfulCount} Ragu
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-xs text-slate-600 tabular-nums">
+                            {formatDateTimeId(
+                              new Date(sess.startedAt).toISOString()
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setDeleteSessionTarget(sess)}
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-50 whitespace-nowrap"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Hapus Sesi</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Tab 3: Automated Results Table */}
+        {activeTab === 'results' && (
+          <section className="mt-8 space-y-5">
+            {/* Search, Filter & Excel/CSV Export Toolbar */}
+            <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm xl:flex-row xl:items-center">
+              <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="relative flex-1 sm:max-w-xs">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    aria-label="Cari nama siswa, sekolah, atau mata pelajaran"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama siswa atau sekolah..."
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                  />
+                </div>
+
+                <select
+                  aria-label="Filter berdasarkan asal sekolah"
+                  value={schoolFilter}
+                  onChange={(e) => setSchoolFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                >
+                  <option value="ALL">Semua Sekolah ({results.length})</option>
+                  {uniqueSchools.map((school) => (
+                    <option key={school} value={school}>
+                      {school}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={filteredResults.length === 0}
+                  onClick={() => exportResultsToExcel(filteredResults)}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+                  <span>Download Excel (.xlsx)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={filteredResults.length === 0}
+                  onClick={() => exportResultsToCsv(filteredResults)}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  <span>Export CSV</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={results.length === 0}
+                  onClick={() => setIsClearResultsModalOpen(true)}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  <span>Hapus Semua Rekap</span>
+                </button>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500">
+              Catatan: Peserta yang sudah selesai ujian tidak dapat mengulangi
+              ujian di perangkat mana pun kecuali data nilainya dihapus terlebih
+              dahulu di tabel ini.
+            </p>
+
+            {/* Responsive Results Table */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {filteredResults.length === 0 ? (
+                <div className="p-12 text-center">
+                  <ClipboardList
+                    className="mx-auto h-11 w-11 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <p className="mt-3 font-display text-lg font-bold text-slate-900">
+                    {results.length === 0
+                      ? 'Belum Ada Data Rekap Nilai'
+                      : 'Tidak Ada Data yang Cocok'}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {results.length === 0
+                      ? 'Nilai siswa akan muncul secara real-time di sini setelah siswa menyelesaikan ujian.'
+                      : 'Coba ubah kata kunci pencarian atau filter sekolah.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">
+                        <th className="px-4 py-3.5">No</th>
+                        <th className="px-4 py-3.5">Nama Siswa</th>
+                        <th className="px-4 py-3.5">Asal Sekolah</th>
+                        <th className="px-4 py-3.5">Mata Pelajaran</th>
+                        <th className="px-4 py-3.5 text-right">Skor</th>
+                        <th className="px-4 py-3.5 text-center">Benar / Salah</th>
+                        <th className="px-4 py-3.5">Waktu Selesai</th>
+                        <th className="px-4 py-3.5 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredResults.map((row, idx) => (
+                        <tr
+                          key={row.id}
+                          className="transition-colors hover:bg-slate-50/80"
+                        >
+                          <td className="px-4 py-3.5 font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="px-4 py-3.5 font-semibold text-slate-900">
+                            {row.studentName}
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-700">
+                            {row.schoolName}
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-700">
+                            {row.subject || 'Semua Mata Pelajaran'}
+                          </td>
+                          <td className="px-4 py-3.5 text-right">
+                            <span
+                              className={`font-mono text-base font-bold tabular-nums ${
+                                row.score >= 75
+                                  ? 'text-emerald-700'
+                                  : row.score >= 60
+                                    ? 'text-amber-700'
+                                    : 'text-rose-700'
+                              }`}
+                            >
+                              {row.score}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5 text-center font-mono text-xs font-semibold tabular-nums">
+                            <span className="text-emerald-700">
+                              {row.correctCount} Benar
+                            </span>
+                            <span className="text-slate-400" aria-hidden="true">
+                              {' '}
+                              /{' '}
+                            </span>
+                            <span className="text-rose-700">
+                              {row.wrongCount} Salah
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5 text-xs text-slate-600 tabular-nums">
+                            {formatDateTimeId(row.submittedAt)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setDeleteResultTarget(row)}
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-50 whitespace-nowrap"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Hapus</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Confirm Delete Single Question */}
+      <ConfirmModal
+        isOpen={Boolean(deleteQuestionTarget)}
+        title="Hapus Soal Ini?"
+        description="Soal yang dihapus akan hilang dari semua perangkat kecuali dengan Reset ke Soal Default."
+        confirmLabel="Ya, Hapus Soal"
+        tone="danger"
+        onConfirm={() => void handleConfirmDeleteQuestion()}
+        onCancel={() => setDeleteQuestionTarget(null)}
+      />
+
+      {/* Confirm Reset Default Questions */}
+      <ConfirmModal
+        isOpen={isResetModalOpen}
+        title="Reset ke Soal Default?"
+        description="Semua perubahan atau soal tambahan saat ini akan diganti dengan 10 soal contoh bawaan SD/MI."
+        confirmLabel="Ya, Reset Soal"
+        tone="amber"
+        onConfirm={() => void handleConfirmResetDefaults()}
+        onCancel={() => setIsResetModalOpen(false)}
+      />
+
+      {/* Confirm Delete Active Session */}
+      <ConfirmModal
+        isOpen={Boolean(deleteSessionTarget)}
+        title="Hapus Sesi Ujian Aktif?"
+        description={
+          deleteSessionTarget
+            ? `Sesi aktif milik "${deleteSessionTarget.studentName}" akan dihapus dari daftar pemantauan.`
+            : ''
+        }
+        confirmLabel="Ya, Hapus Sesi"
+        tone="danger"
+        onConfirm={() => void handleConfirmDeleteSession()}
+        onCancel={() => setDeleteSessionTarget(null)}
+      />
+
+      {/* Confirm Delete Single Student Result */}
+      <ConfirmModal
+        isOpen={Boolean(deleteResultTarget)}
+        title="Hapus Data Peserta Ini?"
+        description={
+          deleteResultTarget
+            ? `Data nilai milik "${deleteResultTarget.studentName}" (${deleteResultTarget.schoolName}) akan dihapus. Setelah dihapus, peserta tersebut dapat mengikuti ujian kembali dari perangkat mana pun.`
+            : ''
+        }
+        confirmLabel="Ya, Hapus Data"
+        tone="danger"
+        onConfirm={() => void handleConfirmDeleteSingleResult()}
+        onCancel={() => setDeleteResultTarget(null)}
+      />
+
+      {/* Confirm Clear All Results */}
+      <ConfirmModal
+        isOpen={isClearResultsModalOpen}
+        title="Hapus Semua Rekap Nilai?"
+        description="Seluruh riwayat nilai siswa yang tersimpan di sistem akan dihapus secara permanen."
+        confirmLabel="Ya, Hapus Semua"
+        tone="danger"
+        onConfirm={() => void handleConfirmClearResults()}
+        onCancel={() => setIsClearResultsModalOpen(false)}
+      />
+    </div>
+  );
+}

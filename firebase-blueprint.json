@@ -21,6 +21,10 @@
           "minLength": 1,
           "maxLength": 2000
         },
+        "questionType": {
+          "type": "string",
+          "enum": ["multiple_choice", "true_false_table"]
+        },
         "options": {
           "type": "array",
           "description": "Empat pilihan jawaban A, B, C, D."
@@ -28,6 +32,10 @@
         "correctAnswer": {
           "type": "string",
           "enum": ["A", "B", "C", "D"]
+        },
+        "statements": {
+          "type": "array",
+          "description": "Daftar pernyataan untuk soal tabel Benar atau Salah."
         },
         "orderIndex": {
           "type": "number"
@@ -59,6 +67,9 @@
         },
         "defaultSeeded": {
           "type": "boolean"
+        },
+        "mathPackVersion": {
+          "type": "number"
         },
         "updatedAt": {
           "type": "string",

@@ -25,12 +25,22 @@ service cloud.firestore {
       return val is string && val.size() >= 1 && val.size() <= maxLen;
     }
 
+    function isValidTrueFalseStatement(item) {
+      return item is map
+        && item.keys().hasAll(['label', 'text', 'correctAnswer'])
+        && item.keys().hasOnly(['label', 'text', 'correctAnswer'])
+        && isNonEmptyString(item.label, 16)
+        && isNonEmptyString(item.text, 500)
+        && item.correctAnswer in ['Benar', 'Salah'];
+    }
+
     function isValidQuestion(data) {
       return data.keys().hasAll(['id', 'subject', 'question', 'options', 'correctAnswer', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'subject', 'question', 'options', 'correctAnswer', 'orderIndex', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'subject', 'question', 'questionType', 'options', 'correctAnswer', 'statements', 'orderIndex', 'updatedAt'])
         && isValidId(data.id)
         && isNonEmptyString(data.subject, 80)
         && isNonEmptyString(data.question, 2000)
+        && (!('questionType' in data) || data.questionType in ['multiple_choice', 'true_false_table'])
         && data.options is list
         && data.options.size() == 4
         && isNonEmptyString(data.options[0], 500)
@@ -38,15 +48,28 @@ service cloud.firestore {
         && isNonEmptyString(data.options[2], 500)
         && isNonEmptyString(data.options[3], 500)
         && data.correctAnswer in ['A', 'B', 'C', 'D']
+        && (!('statements' in data) || (
+          data.statements is list
+          && data.statements.size() >= 1
+          && data.statements.size() <= 6
+          && isValidTrueFalseStatement(data.statements[0])
+          && (data.statements.size() < 2 || isValidTrueFalseStatement(data.statements[1]))
+          && (data.statements.size() < 3 || isValidTrueFalseStatement(data.statements[2]))
+          && (data.statements.size() < 4 || isValidTrueFalseStatement(data.statements[3]))
+          && (data.statements.size() < 5 || isValidTrueFalseStatement(data.statements[4]))
+          && (data.statements.size() < 6 || isValidTrueFalseStatement(data.statements[5]))
+        ))
+        && (!('questionType' in data) || data.questionType != 'true_false_table' || ('statements' in data && data.statements is list && data.statements.size() >= 1))
         && (!('orderIndex' in data) || (data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 10000))
         && isNonEmptyString(data.updatedAt, 64);
     }
 
     function isValidSettings(data) {
       return data.keys().hasAll(['durationMinutes', 'defaultSeeded', 'updatedAt'])
-        && data.keys().hasOnly(['appTitle', 'durationMinutes', 'guruPin', 'defaultSeeded', 'updatedAt'])
+        && data.keys().hasOnly(['appTitle', 'durationMinutes', 'guruPin', 'defaultSeeded', 'mathPackVersion', 'updatedAt'])
         && (!('appTitle' in data) || isNonEmptyString(data.appTitle, 100))
         && (!('guruPin' in data) || (data.guruPin is string && data.guruPin.size() >= 4 && data.guruPin.size() <= 20))
+        && (!('mathPackVersion' in data) || (data.mathPackVersion is number && data.mathPackVersion >= 1 && data.mathPackVersion <= 100))
         && data.durationMinutes is number
         && data.durationMinutes >= 1
         && data.durationMinutes <= 300

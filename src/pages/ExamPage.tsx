@@ -20,6 +20,7 @@ import {
   type ExamReviewItem,
   type OptionLetter,
   type StudentSession,
+  type TrueFalseValue,
 } from '../types/cbt';
 import {
   clearActiveSession,
@@ -44,6 +45,14 @@ function formatRemainingTime(seconds: number): string {
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function isQuestionAnswered(q: CbtQuestion, s: StudentSession): boolean {
+  if (q.questionType === 'true_false_table' && q.statements?.length) {
+    const tfMap = s.trueFalseAnswers?.[q.id] ?? {};
+    return q.statements.every((_, idx) => Boolean(tfMap[idx]));
+  }
+  return Boolean(s.answers[q.id]);
 }
 
 export function ExamPage({ onNavigate }: ExamPageProps) {
@@ -104,17 +113,32 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
       let correctCount = 0;
 
       const review: ExamReviewItem[] = activeQuestions.map((q) => {
+        const isTf =
+          q.questionType === 'true_false_table' &&
+          Boolean(q.statements?.length);
         const selectedAnswer = activeSession.answers[q.id];
-        const isCorrect = selectedAnswer === q.correctAnswer;
+        const selectedTrueFalse = activeSession.trueFalseAnswers?.[q.id];
+
+        const isCorrect = isTf
+          ? Boolean(
+              q.statements?.every(
+                (stmt, idx) => selectedTrueFalse?.[idx] === stmt.correctAnswer
+              )
+            )
+          : selectedAnswer === q.correctAnswer;
+
         if (isCorrect) correctCount += 1;
 
         return {
           questionId: q.id,
           question: q.question,
+          questionType: q.questionType,
           subject: q.subject,
           options: q.options,
           selectedAnswer,
           correctAnswer: q.correctAnswer,
+          statements: q.statements,
+          selectedTrueFalse,
           isCorrect,
         };
       });
@@ -224,11 +248,20 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
 
   const safeIndex = Math.min(currentIndex, questions.length - 1);
   const currentQuestion = questions[safeIndex];
+  const isTrueFalseQuestion =
+    currentQuestion.questionType === 'true_false_table' &&
+    Boolean(currentQuestion.statements?.length);
   const selectedOption = session.answers[currentQuestion.id];
+  const selectedTrueFalseMap =
+    session.trueFalseAnswers?.[currentQuestion.id] ?? {};
   const isDoubtful = Boolean(session.doubtful[currentQuestion.id]);
 
-  const answeredCount = questions.filter((q) => Boolean(session.answers[q.id])).length;
-  const doubtfulCount = questions.filter((q) => Boolean(session.doubtful[q.id])).length;
+  const answeredCount = questions.filter((q) =>
+    isQuestionAnswered(q, session)
+  ).length;
+  const doubtfulCount = questions.filter((q) =>
+    Boolean(session.doubtful[q.id])
+  ).length;
   const unansweredCount = questions.length - answeredCount;
 
   const handleSelectOption = (letter: OptionLetter) => {
@@ -242,8 +275,42 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
     setSession(updated);
     saveActiveSession(updated);
 
-    const nextAnswered = questions.filter((q) => Boolean(updated.answers[q.id])).length;
-    const nextDoubtful = questions.filter((q) => Boolean(updated.doubtful[q.id])).length;
+    const nextAnswered = questions.filter((q) =>
+      isQuestionAnswered(q, updated)
+    ).length;
+    const nextDoubtful = questions.filter((q) =>
+      Boolean(updated.doubtful[q.id])
+    ).length;
+    if (session.sessionId) {
+      void updateActiveSessionProgress(
+        session.sessionId,
+        nextAnswered,
+        nextDoubtful
+      );
+    }
+  };
+
+  const handleSelectTrueFalse = (rowIdx: number, value: TrueFalseValue) => {
+    const prevRows = session.trueFalseAnswers?.[currentQuestion.id] ?? {};
+    const updated: StudentSession = {
+      ...session,
+      trueFalseAnswers: {
+        ...(session.trueFalseAnswers ?? {}),
+        [currentQuestion.id]: {
+          ...prevRows,
+          [rowIdx]: value,
+        },
+      },
+    };
+    setSession(updated);
+    saveActiveSession(updated);
+
+    const nextAnswered = questions.filter((q) =>
+      isQuestionAnswered(q, updated)
+    ).length;
+    const nextDoubtful = questions.filter((q) =>
+      Boolean(updated.doubtful[q.id])
+    ).length;
     if (session.sessionId) {
       void updateActiveSessionProgress(
         session.sessionId,
@@ -265,8 +332,12 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
     setSession(updated);
     saveActiveSession(updated);
 
-    const nextAnswered = questions.filter((q) => Boolean(updated.answers[q.id])).length;
-    const nextDoubtful = questions.filter((q) => Boolean(updated.doubtful[q.id])).length;
+    const nextAnswered = questions.filter((q) =>
+      isQuestionAnswered(q, updated)
+    ).length;
+    const nextDoubtful = questions.filter((q) =>
+      Boolean(updated.doubtful[q.id])
+    ).length;
     if (session.sessionId) {
       void updateActiveSessionProgress(
         session.sessionId,
@@ -351,67 +422,154 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
 
             {/* Question Stem */}
             <div className="mt-6">
-              <h1 className="text-xl font-semibold leading-relaxed text-slate-900 sm:text-2xl sm:leading-relaxed">
+              <h1 className="whitespace-pre-line text-xl font-semibold leading-relaxed text-slate-900 sm:text-2xl sm:leading-relaxed">
                 {currentQuestion.question}
               </h1>
             </div>
 
-            {/* Interactive Answer Cards (A, B, C, D) */}
-            <div
-              className="mt-7 space-y-3.5"
-              role="radiogroup"
-              aria-label={`Pilihan jawaban soal nomor ${safeIndex + 1}`}
-            >
-              {OPTION_LETTERS.map((letter, idx) => {
-                const optionText = currentQuestion.options[idx];
-                const isSelected = selectedOption === letter;
+            {/* Interactive Answer Area */}
+            {isTrueFalseQuestion && currentQuestion.statements ? (
+              <div className="mt-7 space-y-3">
+                <div className="overflow-x-auto rounded-2xl border border-slate-300 bg-white">
+                  <table className="w-full min-w-[460px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-slate-300 bg-sky-50/90 text-sm font-bold text-slate-900 sm:text-base">
+                        <th className="px-4 py-3.5">Pernyataan</th>
+                        <th className="w-24 border-l border-slate-300 px-3 py-3.5 text-center sm:w-28">
+                          Benar
+                        </th>
+                        <th className="w-24 border-l border-slate-300 px-3 py-3.5 text-center sm:w-28">
+                          Salah
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {currentQuestion.statements.map((stmt, rowIdx) => {
+                        const rowChoice = selectedTrueFalseMap[rowIdx];
+                        return (
+                          <tr
+                            key={`${stmt.label}-${rowIdx}`}
+                            role="radiogroup"
+                            aria-label={`Pernyataan ${stmt.label}`}
+                            className="transition-colors hover:bg-slate-50/60"
+                          >
+                            <td className="px-4 py-4 align-middle text-base leading-relaxed text-slate-900 sm:text-lg">
+                              <span className="font-bold text-slate-900">
+                                {stmt.label}.
+                              </span>{' '}
+                              {stmt.text}
+                            </td>
+                            {(['Benar', 'Salah'] as const).map((choice) => {
+                              const isChecked = rowChoice === choice;
+                              return (
+                                <td
+                                  key={choice}
+                                  className={`border-l border-slate-200 p-0 text-center align-middle transition-colors ${
+                                    isChecked ? 'bg-sky-50' : ''
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={isChecked}
+                                    aria-label={`Pernyataan ${stmt.label}: ${choice}`}
+                                    onClick={() =>
+                                      handleSelectTrueFalse(rowIdx, choice)
+                                    }
+                                    className="flex min-h-[64px] w-full items-center justify-center p-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-600"
+                                  >
+                                    <span
+                                      className={`flex h-6 w-6 items-center justify-center rounded-md border-2 transition-colors ${
+                                        isChecked
+                                          ? 'border-sky-600 bg-sky-600 text-white'
+                                          : 'border-slate-400 bg-white hover:border-sky-500'
+                                      }`}
+                                    >
+                                      {isChecked && (
+                                        <Check
+                                          className="h-4 w-4 stroke-[3]"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                    </span>
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-xs font-medium text-slate-500">
+                  Klik kotak pada kolom <strong>Benar</strong> atau{' '}
+                  <strong>Salah</strong> untuk setiap pernyataan (
+                  {
+                    currentQuestion.statements.filter((_, i) =>
+                      Boolean(selectedTrueFalseMap[i])
+                    ).length
+                  }
+                  /{currentQuestion.statements.length} pernyataan dipilih).
+                </p>
+              </div>
+            ) : (
+              <div
+                className="mt-7 space-y-3.5"
+                role="radiogroup"
+                aria-label={`Pilihan jawaban soal nomor ${safeIndex + 1}`}
+              >
+                {OPTION_LETTERS.map((letter, idx) => {
+                  const optionText = currentQuestion.options[idx];
+                  const isSelected = selectedOption === letter;
 
-                return (
-                  <button
-                    key={letter}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    onClick={() => handleSelectOption(letter)}
-                    className={`group flex min-h-[64px] w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
-                      isSelected
-                        ? 'border-sky-600 bg-sky-50 shadow-xs'
-                        : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-base font-bold transition-colors ${
+                  return (
+                    <button
+                      key={letter}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => handleSelectOption(letter)}
+                      className={`group flex min-h-[64px] w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
                         isSelected
-                          ? 'bg-sky-600 text-white'
-                          : 'bg-slate-100 text-slate-700 group-hover:bg-sky-100 group-hover:text-sky-800'
+                          ? 'border-sky-600 bg-sky-50 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50'
                       }`}
                     >
-                      {letter}
-                    </span>
-
-                    <span
-                      className={`flex-1 text-base leading-snug sm:text-lg ${
-                        isSelected
-                          ? 'font-semibold text-sky-950'
-                          : 'font-medium text-slate-800'
-                      }`}
-                    >
-                      {optionText}
-                    </span>
-
-                    {isSelected && (
-                      <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-sky-700">
-                        <CheckCircle2
-                          className="h-5 w-5 text-sky-600"
-                          aria-hidden="true"
-                        />
-                        <span className="hidden sm:inline">Dipilih</span>
+                      <span
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-base font-bold transition-colors ${
+                          isSelected
+                            ? 'bg-sky-600 text-white'
+                            : 'bg-slate-100 text-slate-700 group-hover:bg-sky-100 group-hover:text-sky-800'
+                        }`}
+                      >
+                        {letter}
                       </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+
+                      <span
+                        className={`flex-1 text-base leading-snug sm:text-lg ${
+                          isSelected
+                            ? 'font-semibold text-sky-950'
+                            : 'font-medium text-slate-800'
+                        }`}
+                      >
+                        {optionText}
+                      </span>
+
+                      {isSelected && (
+                        <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-sky-700">
+                          <CheckCircle2
+                            className="h-5 w-5 text-sky-600"
+                            aria-hidden="true"
+                          />
+                          <span className="hidden sm:inline">Dipilih</span>
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Bottom Navigation Controls */}
             <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-6">
@@ -479,7 +637,7 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
 
             <div className="mt-4 grid grid-cols-5 gap-2.5">
               {questions.map((q, idx) => {
-                const isAnswered = Boolean(session.answers[q.id]);
+                const isAnswered = isQuestionAnswered(q, session);
                 const isQDoubtful = Boolean(session.doubtful[q.id]);
                 const isActive = idx === safeIndex;
 

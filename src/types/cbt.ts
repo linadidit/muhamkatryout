@@ -4,11 +4,23 @@ export const OPTION_LETTERS: OptionLetter[] = ['A', 'B', 'C', 'D'];
 
 export const ALL_SUBJECTS_VALUE = 'ALL';
 
+export type QuestionType = 'multiple_choice' | 'true_false_table';
+
+export type TrueFalseValue = 'Benar' | 'Salah';
+
+export interface TrueFalseStatement {
+  label: string;
+  text: string;
+  correctAnswer: TrueFalseValue;
+}
+
 export interface CbtQuestion {
   id: string;
   question: string;
+  questionType?: QuestionType;
   options: [string, string, string, string];
   correctAnswer: OptionLetter;
+  statements?: TrueFalseStatement[];
   subject: string;
   orderIndex?: number;
   updatedAt?: string;
@@ -32,6 +44,7 @@ export interface CbtSettings {
   durationMinutes: number;
   guruPin?: string;
   defaultSeeded: boolean;
+  mathPackVersion?: number;
   updatedAt: string;
 }
 
@@ -59,16 +72,20 @@ export interface StudentSession {
   startedAt: number;
   durationMinutes: number;
   answers: Record<string, OptionLetter>;
+  trueFalseAnswers?: Record<string, Record<number, TrueFalseValue>>;
   doubtful: Record<string, boolean>;
 }
 
 export interface ExamReviewItem {
   questionId: string;
   question: string;
+  questionType?: QuestionType;
   subject: string;
   options: [string, string, string, string];
   selectedAnswer?: OptionLetter;
   correctAnswer: OptionLetter;
+  statements?: TrueFalseStatement[];
+  selectedTrueFalse?: Record<number, TrueFalseValue>;
   isCorrect: boolean;
 }
 

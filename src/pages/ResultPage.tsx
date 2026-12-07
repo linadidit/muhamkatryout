@@ -266,31 +266,78 @@ export function ResultPage({ onNavigate }: ResultPageProps) {
                         )}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-sm font-semibold text-slate-900 sm:text-base">
+                    <p className="mt-1.5 whitespace-pre-line text-sm font-semibold text-slate-900 sm:text-base">
                       {item.question}
                     </p>
-                    <div className="mt-2 space-y-1 text-xs sm:text-sm">
-                      <p className="text-slate-600">
-                        Jawabanmu:{' '}
-                        <span
-                          className={`font-semibold ${
-                            item.isCorrect ? 'text-emerald-700' : 'text-rose-700'
-                          }`}
-                        >
-                          {item.selectedAnswer && selectedIdx >= 0
-                            ? `${item.selectedAnswer}. ${item.options[selectedIdx]}`
-                            : 'Tidak dijawab'}
-                        </span>
-                      </p>
-                      {!item.isCorrect && (
+                    {item.questionType === 'true_false_table' &&
+                    item.statements?.length ? (
+                      <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+                        <table className="w-full min-w-[420px] border-collapse text-left text-xs sm:text-sm">
+                          <thead>
+                            <tr className="border-b border-slate-200 bg-sky-50/80 font-bold text-slate-800">
+                              <th className="px-3 py-2">Pernyataan</th>
+                              <th className="w-24 border-l border-slate-200 px-3 py-2 text-center">
+                                Jawabanmu
+                              </th>
+                              <th className="w-24 border-l border-slate-200 px-3 py-2 text-center">
+                                Kunci
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {item.statements.map((stmt, rowIdx) => {
+                              const picked = item.selectedTrueFalse?.[rowIdx];
+                              const rowRight = picked === stmt.correctAnswer;
+                              return (
+                                <tr key={`${stmt.label}-${rowIdx}`}>
+                                  <td className="px-3 py-2 text-slate-800">
+                                    <span className="font-semibold">
+                                      {stmt.label}.
+                                    </span>{' '}
+                                    {stmt.text}
+                                  </td>
+                                  <td
+                                    className={`border-l border-slate-200 px-3 py-2 text-center font-semibold ${
+                                      rowRight
+                                        ? 'text-emerald-700'
+                                        : 'text-rose-700'
+                                    }`}
+                                  >
+                                    {picked || 'Kosong'}
+                                  </td>
+                                  <td className="border-l border-slate-200 px-3 py-2 text-center font-semibold text-emerald-700">
+                                    {stmt.correctAnswer}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="mt-2 space-y-1 text-xs sm:text-sm">
                         <p className="text-slate-600">
-                          Jawaban Benar:{' '}
-                          <span className="font-semibold text-emerald-700">
-                            {item.correctAnswer}. {item.options[correctIdx]}
+                          Jawabanmu:{' '}
+                          <span
+                            className={`font-semibold ${
+                              item.isCorrect ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            {item.selectedAnswer && selectedIdx >= 0
+                              ? `${item.selectedAnswer}. ${item.options[selectedIdx]}`
+                              : 'Tidak dijawab'}
                           </span>
                         </p>
-                      )}
-                    </div>
+                        {!item.isCorrect && (
+                          <p className="text-slate-600">
+                            Jawaban Benar:{' '}
+                            <span className="font-semibold text-emerald-700">
+                              {item.correctAnswer}. {item.options[correctIdx]}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   BookOpen,
+  Check,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -29,6 +30,9 @@ import {
   type CbtQuestion,
   type CbtResult,
   type OptionLetter,
+  type QuestionType,
+  type TrueFalseStatement,
+  type TrueFalseValue,
 } from '../types/cbt';
 import {
   exportResultsToCsv,
@@ -115,6 +119,8 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [editingOrderIndex, setEditingOrderIndex] = useState<number | undefined>(
     undefined
   );
+  const [questionType, setQuestionType] =
+    useState<QuestionType>('multiple_choice');
   const [subject, setSubject] = useState('Matematika');
   const [questionText, setQuestionText] = useState('');
   const [optionA, setOptionA] = useState('');
@@ -122,6 +128,11 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [optionC, setOptionC] = useState('');
   const [optionD, setOptionD] = useState('');
   const [correctAnswer, setCorrectAnswer] = useState<OptionLetter>('A');
+  const [tfStatements, setTfStatements] = useState<TrueFalseStatement[]>([
+    { label: 'a', text: '', correctAnswer: 'Benar' },
+    { label: 'b', text: '', correctAnswer: 'Salah' },
+    { label: 'c', text: '', correctAnswer: 'Benar' },
+  ]);
   const [formError, setFormError] = useState('');
   const [formFeedback, setFormFeedback] = useState('');
   const [savingQuestion, setSavingQuestion] = useState(false);
@@ -292,6 +303,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const resetForm = () => {
     setEditingId(null);
     setEditingOrderIndex(undefined);
+    setQuestionType('multiple_choice');
     setSubject('Matematika');
     setQuestionText('');
     setOptionA('');
@@ -299,6 +311,11 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setOptionC('');
     setOptionD('');
     setCorrectAnswer('A');
+    setTfStatements([
+      { label: 'a', text: '', correctAnswer: 'Benar' },
+      { label: 'b', text: '', correctAnswer: 'Salah' },
+      { label: 'c', text: '', correctAnswer: 'Benar' },
+    ]);
     setFormError('');
   };
 
@@ -306,6 +323,64 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     e.preventDefault();
     const trimmedSubject = subject.trim();
     const trimmedQuestion = questionText.trim();
+
+    if (questionType === 'true_false_table') {
+      const cleanedStatements = tfStatements.map((s, idx) => ({
+        label: s.label.trim() || String.fromCharCode(97 + idx),
+        text: s.text.trim(),
+        correctAnswer: s.correctAnswer,
+      }));
+      if (
+        !trimmedSubject ||
+        !trimmedQuestion ||
+        cleanedStatements.length === 0 ||
+        cleanedStatements.some((s) => !s.text)
+      ) {
+        setFormError(
+          'Mata pelajaran, teks pengantar soal, dan seluruh pernyataan tabel Benar/Salah wajib diisi.'
+        );
+        return;
+      }
+
+      setSavingQuestion(true);
+      setFormError('');
+
+      try {
+        const nextOrderIndex =
+          editingId && editingOrderIndex !== undefined
+            ? editingOrderIndex
+            : questions.reduce((max, q) => Math.max(max, q.orderIndex ?? 0), -1) +
+              1;
+
+        const payload: CbtQuestion = {
+          id:
+            editingId ||
+            `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          subject: trimmedSubject,
+          question: trimmedQuestion,
+          questionType: 'true_false_table',
+          options: ['Benar', 'Salah', '-', '-'],
+          correctAnswer: 'A',
+          statements: cleanedStatements,
+          orderIndex: nextOrderIndex,
+        };
+
+        await upsertQuestion(payload);
+        setFormFeedback(
+          editingId
+            ? 'Perubahan soal berhasil disinkronkan.'
+            : 'Soal tabel Benar/Salah baru berhasil ditambahkan.'
+        );
+        resetForm();
+        window.setTimeout(() => setFormFeedback(''), 3000);
+      } catch {
+        setFormError('Gagal menyimpan soal ke sistem. Coba lagi.');
+      } finally {
+        setSavingQuestion(false);
+      }
+      return;
+    }
+
     const opts: [string, string, string, string] = [
       optionA.trim(),
       optionB.trim(),
@@ -336,6 +411,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
           `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         subject: trimmedSubject,
         question: trimmedQuestion,
+        questionType: 'multiple_choice',
         options: opts,
         correctAnswer,
         orderIndex: nextOrderIndex,
@@ -357,15 +433,27 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   };
 
   const handleStartEdit = (q: CbtQuestion) => {
+    const isTf =
+      q.questionType === 'true_false_table' && Boolean(q.statements?.length);
     setEditingId(q.id);
     setEditingOrderIndex(q.orderIndex);
+    setQuestionType(isTf ? 'true_false_table' : 'multiple_choice');
     setSubject(q.subject);
     setQuestionText(q.question);
-    setOptionA(q.options[0]);
-    setOptionB(q.options[1]);
-    setOptionC(q.options[2]);
-    setOptionD(q.options[3]);
-    setCorrectAnswer(q.correctAnswer);
+    if (isTf && q.statements) {
+      setTfStatements(q.statements.map((s) => ({ ...s })));
+      setOptionA('');
+      setOptionB('');
+      setOptionC('');
+      setOptionD('');
+      setCorrectAnswer('A');
+    } else {
+      setOptionA(q.options[0]);
+      setOptionB(q.options[1]);
+      setOptionC(q.options[2]);
+      setOptionD(q.options[3]);
+      setCorrectAnswer(q.correctAnswer);
+    }
     setFormError('');
     setFormFeedback('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -930,11 +1018,49 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                   </div>
 
                   <div>
+                    <span className="mb-1.5 block text-sm font-semibold text-slate-800">
+                      Bentuk Soal
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuestionType('multiple_choice');
+                          if (formError) setFormError('');
+                        }}
+                        className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                          questionType === 'multiple_choice'
+                            ? 'border-sky-600 bg-sky-50 text-sky-800'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Pilihan Ganda (A–D)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuestionType('true_false_table');
+                          if (formError) setFormError('');
+                        }}
+                        className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                          questionType === 'true_false_table'
+                            ? 'border-sky-600 bg-sky-50 text-sky-800'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Tabel Benar / Salah
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
                     <label
                       htmlFor="q-text"
                       className="mb-1.5 block text-sm font-semibold text-slate-800"
                     >
-                      Pertanyaan
+                      {questionType === 'true_false_table'
+                        ? 'Teks Informasi & Petunjuk Soal'
+                        : 'Pertanyaan'}
                     </label>
                     <textarea
                       id="q-text"
@@ -944,61 +1070,174 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                         setQuestionText(e.target.value);
                         if (formError) setFormError('');
                       }}
-                      placeholder="Tuliskan soal dengan bahasa yang jelas untuk siswa SD/MI..."
+                      placeholder={
+                        questionType === 'true_false_table'
+                          ? 'Tuliskan informasi bacaan dan instruksi "Tentukan benar atau salah setiap pernyataan berdasarkan teks."'
+                          : 'Tuliskan soal dengan bahasa yang jelas untuk siswa SD/MI...'
+                      }
                       className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                     />
                   </div>
 
-                  <div className="space-y-3">
-                    <p className="text-sm font-semibold text-slate-800">
-                      Pilihan Jawaban
-                    </p>
-                    {[
-                      { letter: 'A' as const, val: optionA, set: setOptionA },
-                      { letter: 'B' as const, val: optionB, set: setOptionB },
-                      { letter: 'C' as const, val: optionC, set: setOptionC },
-                      { letter: 'D' as const, val: optionD, set: setOptionD },
-                    ].map((opt) => (
-                      <div key={opt.letter} className="flex items-center gap-2.5">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-sm font-bold text-slate-700">
-                          {opt.letter}
-                        </span>
-                        <input
-                          type="text"
-                          aria-label={`Opsi ${opt.letter}`}
-                          value={opt.val}
-                          onChange={(e) => {
-                            opt.set(e.target.value);
-                            if (formError) setFormError('');
-                          }}
-                          placeholder={`Isi pilihan ${opt.letter}`}
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                        />
+                  {questionType === 'true_false_table' ? (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-semibold text-slate-800">
+                          Daftar Pernyataan Tabel
+                        </p>
+                        {tfStatements.length < 6 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTfStatements((prev) => [
+                                ...prev,
+                                {
+                                  label: String.fromCharCode(97 + prev.length),
+                                  text: '',
+                                  correctAnswer: 'Benar',
+                                },
+                              ])
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700 hover:bg-sky-100"
+                          >
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Tambah Baris</span>
+                          </button>
+                        )}
                       </div>
-                    ))}
-                  </div>
 
-                  <div>
-                    <span className="mb-2 block text-sm font-semibold text-slate-800">
-                      Kunci Jawaban Benar
-                    </span>
-                    <div className="grid grid-cols-4 gap-2">
-                      {OPTION_LETTERS.map((letter) => (
-                        <button
-                          key={letter}
-                          type="button"
-                          onClick={() => setCorrectAnswer(letter)}
-                          className={`min-h-[42px] rounded-xl border text-sm font-bold transition-colors ${
-                            correctAnswer === letter
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          {letter}
-                        </button>
-                      ))}
+                      <div className="space-y-2.5">
+                        {tfStatements.map((stmt, idx) => (
+                          <div
+                            key={idx}
+                            className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-700">
+                                Pernyataan {stmt.label}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {(['Benar', 'Salah'] as TrueFalseValue[]).map(
+                                  (val) => (
+                                    <button
+                                      key={val}
+                                      type="button"
+                                      onClick={() =>
+                                        setTfStatements((prev) =>
+                                          prev.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, correctAnswer: val }
+                                              : item
+                                          )
+                                        )
+                                      }
+                                      className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                                        stmt.correctAnswer === val
+                                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      {val}
+                                    </button>
+                                  )
+                                )}
+                                {tfStatements.length > 1 && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Hapus pernyataan ${stmt.label}`}
+                                    onClick={() =>
+                                      setTfStatements((prev) =>
+                                        prev
+                                          .filter((_, i) => i !== idx)
+                                          .map((item, nextIdx) => ({
+                                            ...item,
+                                            label: String.fromCharCode(
+                                              97 + nextIdx
+                                            ),
+                                          }))
+                                      )
+                                    }
+                                    className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <input
+                              type="text"
+                              value={stmt.text}
+                              onChange={(e) => {
+                                const nextText = e.target.value;
+                                setTfStatements((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, text: nextText } : item
+                                  )
+                                );
+                                if (formError) setFormError('');
+                              }}
+                              placeholder={`Tuliskan isi pernyataan ${stmt.label}...`}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                            />
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="space-y-3">
+                        <p className="text-sm font-semibold text-slate-800">
+                          Pilihan Jawaban
+                        </p>
+                        {[
+                          { letter: 'A' as const, val: optionA, set: setOptionA },
+                          { letter: 'B' as const, val: optionB, set: setOptionB },
+                          { letter: 'C' as const, val: optionC, set: setOptionC },
+                          { letter: 'D' as const, val: optionD, set: setOptionD },
+                        ].map((opt) => (
+                          <div key={opt.letter} className="flex items-center gap-2.5">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-sm font-bold text-slate-700">
+                              {opt.letter}
+                            </span>
+                            <input
+                              type="text"
+                              aria-label={`Opsi ${opt.letter}`}
+                              value={opt.val}
+                              onChange={(e) => {
+                                opt.set(e.target.value);
+                                if (formError) setFormError('');
+                              }}
+                              placeholder={`Isi pilihan ${opt.letter}`}
+                              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                            />
+                          </div>
+                        ))}
+                      </div>
+
+                      <div>
+                        <span className="mb-2 block text-sm font-semibold text-slate-800">
+                          Kunci Jawaban Benar
+                        </span>
+                        <div className="grid grid-cols-4 gap-2">
+                          {OPTION_LETTERS.map((letter) => (
+                            <button
+                              key={letter}
+                              type="button"
+                              onClick={() => setCorrectAnswer(letter)}
+                              className={`min-h-[42px] rounded-xl border text-sm font-bold transition-colors ${
+                                correctAnswer === letter
+                                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {letter}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   <div className="flex items-center gap-2.5 pt-2">
                     <button
@@ -1119,39 +1358,98 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                           </div>
                         </div>
 
-                        <p className="mt-2.5 text-base font-semibold leading-relaxed text-slate-900">
+                        <p className="mt-2.5 whitespace-pre-line text-base font-semibold leading-relaxed text-slate-900">
                           {q.question}
                         </p>
 
-                        <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {OPTION_LETTERS.map((letter, optIdx) => {
-                            const isKey = q.correctAnswer === letter;
-                            return (
-                              <div
-                                key={letter}
-                                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm ${
-                                  isKey
-                                    ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-950'
-                                    : 'border-slate-200 bg-slate-50/70 text-slate-700'
-                                }`}
-                              >
-                                <span className="truncate">
-                                  <span className="font-bold">{letter}.</span>{' '}
-                                  {q.options[optIdx]}
-                                </span>
-                                {isKey && (
-                                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-700">
-                                    <CheckCircle2
-                                      className="h-3.5 w-3.5"
-                                      aria-hidden="true"
-                                    />
-                                    <span>Kunci</span>
+                        {q.questionType === 'true_false_table' &&
+                        q.statements?.length ? (
+                          <div className="mt-3.5 overflow-x-auto rounded-xl border border-slate-300">
+                            <table className="w-full min-w-[420px] border-collapse text-left text-sm">
+                              <thead>
+                                <tr className="border-b border-slate-300 bg-sky-50/90 text-xs font-bold text-slate-900">
+                                  <th className="px-3.5 py-2.5">Pernyataan</th>
+                                  <th className="w-20 border-l border-slate-300 px-2 py-2.5 text-center">
+                                    Benar
+                                  </th>
+                                  <th className="w-20 border-l border-slate-300 px-2 py-2.5 text-center">
+                                    Salah
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200">
+                                {q.statements.map((stmt, rowIdx) => (
+                                  <tr key={`${stmt.label}-${rowIdx}`}>
+                                    <td className="px-3.5 py-2.5 text-slate-800">
+                                      <span className="font-bold">
+                                        {stmt.label}.
+                                      </span>{' '}
+                                      {stmt.text}
+                                    </td>
+                                    {(['Benar', 'Salah'] as const).map(
+                                      (col) => {
+                                        const isKey = stmt.correctAnswer === col;
+                                        return (
+                                          <td
+                                            key={col}
+                                            className={`border-l border-slate-200 px-2 py-2.5 text-center ${
+                                              isKey ? 'bg-emerald-50' : ''
+                                            }`}
+                                          >
+                                            <span
+                                              className={`mx-auto inline-flex h-5 w-5 items-center justify-center rounded border ${
+                                                isKey
+                                                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                                                  : 'border-slate-300 bg-white'
+                                              }`}
+                                            >
+                                              {isKey && (
+                                                <Check
+                                                  className="h-3.5 w-3.5 stroke-[3]"
+                                                  aria-hidden="true"
+                                                />
+                                              )}
+                                            </span>
+                                          </td>
+                                        );
+                                      }
+                                    )}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : (
+                          <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {OPTION_LETTERS.map((letter, optIdx) => {
+                              const isKey = q.correctAnswer === letter;
+                              return (
+                                <div
+                                  key={letter}
+                                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm ${
+                                    isKey
+                                      ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-950'
+                                      : 'border-slate-200 bg-slate-50/70 text-slate-700'
+                                  }`}
+                                >
+                                  <span className="break-words">
+                                    <span className="font-bold">{letter}.</span>{' '}
+                                    {q.options[optIdx]}
                                   </span>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
+                                  {isKey && (
+                                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-700">
+                                      <CheckCircle2
+                                        className="h-3.5 w-3.5"
+                                        aria-hidden="true"
+                                      />
+                                      <span>Kunci</span>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </article>
                     ))}
                   </div>

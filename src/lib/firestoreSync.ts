@@ -26,6 +26,49 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 export const DEFAULT_EXAM_DURATION_MINUTES = 30;
 export const DEFAULT_APP_TITLE = 'Ujian Pintar SD/MI';
 export const DEFAULT_GURU_PIN = '1234';
+export const CURRENT_MATH_PACK_VERSION = 3;
+
+function serializeQuestionPayload(
+  q: CbtQuestion,
+  orderIndex: number,
+  now: string
+) {
+  const isTf =
+    q.questionType === 'true_false_table' &&
+    Array.isArray(q.statements) &&
+    q.statements.length > 0;
+
+  const base = {
+    id: q.id,
+    subject: q.subject.trim().slice(0, 80),
+    question: q.question.trim().slice(0, 2000),
+    questionType: isTf
+      ? ('true_false_table' as const)
+      : ('multiple_choice' as const),
+    options: [
+      (q.options?.[0] || '-').trim().slice(0, 500) || '-',
+      (q.options?.[1] || '-').trim().slice(0, 500) || '-',
+      (q.options?.[2] || '-').trim().slice(0, 500) || '-',
+      (q.options?.[3] || '-').trim().slice(0, 500) || '-',
+    ],
+    correctAnswer: q.correctAnswer || 'A',
+    orderIndex: Math.min(10000, Math.max(0, orderIndex)),
+    updatedAt: now,
+  };
+
+  if (isTf && q.statements) {
+    return {
+      ...base,
+      statements: q.statements.slice(0, 6).map((s, idx) => ({
+        label: (s.label || String.fromCharCode(97 + idx)).trim().slice(0, 16),
+        text: s.text.trim().slice(0, 500),
+        correctAnswer: s.correctAnswer === 'Salah' ? 'Salah' : 'Benar',
+      })),
+    };
+  }
+
+  return base;
+}
 
 export function makeIdentityKey(studentName: string, schoolName: string): string {
   const normName = studentName.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -42,46 +85,79 @@ export async function ensureDefaultExamData(): Promise<void> {
     const settingsRef = doc(db, 'settings', 'exam');
     try {
       const settingsSnap = await getDoc(settingsRef);
-      if (settingsSnap.exists()) {
+      const now = new Date().toISOString();
+
+      if (!settingsSnap.exists()) {
+        const existingQuestionsSnap = await getDocs(
+          query(collection(db, 'questions'), limit(1))
+        );
+
+        const batch = writeBatch(db);
+
+        if (existingQuestionsSnap.empty) {
+          DEFAULT_QUESTIONS.forEach((q, idx) => {
+            batch.set(
+              doc(db, 'questions', q.id),
+              serializeQuestionPayload(q, idx, now)
+            );
+          });
+        }
+
+        batch.set(settingsRef, {
+          appTitle: DEFAULT_APP_TITLE,
+          durationMinutes: DEFAULT_EXAM_DURATION_MINUTES,
+          guruPin: DEFAULT_GURU_PIN,
+          defaultSeeded: true,
+          mathPackVersion: CURRENT_MATH_PACK_VERSION,
+          updatedAt: now,
+        });
+
+        await batch.commit();
         return;
       }
 
-      const existingQuestionsSnap = await getDocs(
-        query(collection(db, 'questions'), limit(1))
-      );
+      const existingSettings = settingsSnap.data() as CbtSettings;
+      if ((existingSettings.mathPackVersion ?? 1) < CURRENT_MATH_PACK_VERSION) {
+        const existingSnap = await getDocs(
+          query(collection(db, 'questions'), limit(300))
+        );
+        const batch = writeBatch(db);
 
-      const batch = writeBatch(db);
-      const now = new Date().toISOString();
+        const mathQuestions = DEFAULT_QUESTIONS.filter(
+          (q) => q.subject === 'Matematika'
+        );
 
-      if (existingQuestionsSnap.empty) {
-        DEFAULT_QUESTIONS.forEach((q, idx) => {
-          const qRef = doc(db, 'questions', q.id);
-          batch.set(qRef, {
-            id: q.id,
-            subject: q.subject.slice(0, 80),
-            question: q.question.slice(0, 2000),
-            options: [
-              q.options[0].slice(0, 500),
-              q.options[1].slice(0, 500),
-              q.options[2].slice(0, 500),
-              q.options[3].slice(0, 500),
-            ],
-            correctAnswer: q.correctAnswer,
-            orderIndex: idx,
-            updatedAt: now,
-          });
+        let nonMathOrder = mathQuestions.length;
+        existingSnap.docs.forEach((docSnap) => {
+          const data = docSnap.data() as CbtQuestion;
+          if (data.subject?.trim().toLowerCase() === 'matematika') {
+            batch.delete(docSnap.ref);
+          } else {
+            batch.update(docSnap.ref, {
+              orderIndex: Math.min(10000, nonMathOrder++),
+            });
+          }
         });
+
+        mathQuestions.forEach((q, idx) => {
+          batch.set(
+            doc(db, 'questions', q.id),
+            serializeQuestionPayload(q, idx, now)
+          );
+        });
+
+        batch.set(settingsRef, {
+          appTitle: existingSettings.appTitle?.trim() || DEFAULT_APP_TITLE,
+          durationMinutes:
+            existingSettings.durationMinutes || DEFAULT_EXAM_DURATION_MINUTES,
+          guruPin: existingSettings.guruPin?.trim() || DEFAULT_GURU_PIN,
+          defaultSeeded: true,
+          mathPackVersion: CURRENT_MATH_PACK_VERSION,
+          updatedAt: now,
+        });
+
+        await batch.commit();
       }
-
-      batch.set(settingsRef, {
-        appTitle: DEFAULT_APP_TITLE,
-        durationMinutes: DEFAULT_EXAM_DURATION_MINUTES,
-        guruPin: DEFAULT_GURU_PIN,
-        defaultSeeded: true,
-        updatedAt: now,
-      });
-
-      await batch.commit();
     } catch (error) {
       initPromise = null;
       handleFirestoreError(error, OperationType.WRITE, 'settings/exam');
@@ -217,19 +293,20 @@ export async function updateExamSettings(params: {
   );
   const path = 'settings/exam';
   try {
-    let pinToSave = params.guruPin?.trim();
-    if (!pinToSave) {
-      const snap = await getDoc(doc(db, 'settings', 'exam'));
-      pinToSave = snap.exists()
-        ? ((snap.data() as CbtSettings).guruPin?.trim() || DEFAULT_GURU_PIN)
-        : DEFAULT_GURU_PIN;
-    }
+    const snap = await getDoc(doc(db, 'settings', 'exam'));
+    const existingData = snap.exists() ? (snap.data() as CbtSettings) : null;
+    const pinToSave =
+      params.guruPin?.trim() ||
+      existingData?.guruPin?.trim() ||
+      DEFAULT_GURU_PIN;
 
     await setDoc(doc(db, 'settings', 'exam'), {
       appTitle: sanitizedTitle,
       durationMinutes: sanitizedDuration,
       guruPin: pinToSave.slice(0, 20),
       defaultSeeded: true,
+      mathPackVersion:
+        existingData?.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
       updatedAt: new Date().toISOString(),
     });
   } catch (error) {
@@ -240,20 +317,14 @@ export async function updateExamSettings(params: {
 export async function upsertQuestion(question: CbtQuestion): Promise<void> {
   const path = `questions/${question.id}`;
   try {
-    await setDoc(doc(db, 'questions', question.id), {
-      id: question.id,
-      subject: question.subject.trim().slice(0, 80),
-      question: question.question.trim().slice(0, 2000),
-      options: [
-        question.options[0].trim().slice(0, 500),
-        question.options[1].trim().slice(0, 500),
-        question.options[2].trim().slice(0, 500),
-        question.options[3].trim().slice(0, 500),
-      ],
-      correctAnswer: question.correctAnswer,
-      orderIndex: question.orderIndex ?? Date.now() % 10000,
-      updatedAt: new Date().toISOString(),
-    });
+    await setDoc(
+      doc(db, 'questions', question.id),
+      serializeQuestionPayload(
+        question,
+        question.orderIndex ?? Date.now() % 10000,
+        new Date().toISOString()
+      )
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -306,20 +377,7 @@ export async function importQuestionsBatch(
         if (op.type === 'delete') {
           batch.delete(ref);
         } else {
-          batch.set(ref, {
-            id: op.question.id,
-            subject: op.question.subject.trim().slice(0, 80),
-            question: op.question.question.trim().slice(0, 2000),
-            options: [
-              op.question.options[0].trim().slice(0, 500),
-              op.question.options[1].trim().slice(0, 500),
-              op.question.options[2].trim().slice(0, 500),
-              op.question.options[3].trim().slice(0, 500),
-            ],
-            correctAnswer: op.question.correctAnswer,
-            orderIndex: Math.min(10000, Math.max(0, op.orderIndex)),
-            updatedAt: now,
-          });
+          batch.set(ref, serializeQuestionPayload(op.question, op.orderIndex, now));
         }
       }
       await batch.commit();
@@ -338,15 +396,10 @@ export async function resetQuestionsToDefault(): Promise<void> {
 
     const now = new Date().toISOString();
     DEFAULT_QUESTIONS.forEach((q, idx) => {
-      batch.set(doc(db, 'questions', q.id), {
-        id: q.id,
-        subject: q.subject,
-        question: q.question,
-        options: q.options,
-        correctAnswer: q.correctAnswer,
-        orderIndex: idx,
-        updatedAt: now,
-      });
+      batch.set(
+        doc(db, 'questions', q.id),
+        serializeQuestionPayload(q, idx, now)
+      );
     });
 
     await batch.commit();

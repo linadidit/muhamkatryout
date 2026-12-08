@@ -13,6 +13,8 @@ export interface ParsedWordResult {
   questions: CbtQuestion[];
   warnings: string[];
   missingKeyQuestionIds: string[];
+  detectedSubject?: string;
+  hasExplicitSubjectTags: boolean;
 }
 
 interface HtmlTableCell {
@@ -789,6 +791,50 @@ function buildHtmlFromBlocks(blocks: DocBlock[]): {
   };
 }
 
+const KNOWN_SUBJECT_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\bbahasa\s+indonesia\b|\bb\.?\s*indonesia\b|\bbhs\.?\s*indonesia\b/i, label: 'Bahasa Indonesia' },
+  { pattern: /\bbahasa\s+inggris\b|\bb\.?\s*inggris\b|\bbhs\.?\s*inggris\b|\benglish\b/i, label: 'Bahasa Inggris' },
+  { pattern: /\bbahasa\s+jawa\b|\bbasa\s+jawa\b/i, label: 'Bahasa Jawa' },
+  { pattern: /\bbahasa\s+sunda\b|\bbasa\s+sunda\b/i, label: 'Bahasa Sunda' },
+  { pattern: /\bmatematika\b|\bmtk\b/i, label: 'Matematika' },
+  { pattern: /\bilmu\s+pengetahuan\s+alam\s+dan\s+sosial\b|\bipas\b/i, label: 'IPAS' },
+  { pattern: /\bilmu\s+pengetahuan\s+alam\b|\bipa\b/i, label: 'IPA' },
+  { pattern: /\bilmu\s+pengetahuan\s+sosial\b|\bips\b/i, label: 'IPS' },
+  { pattern: /\bpendidikan\s+pancasila\b|\bppkn\b|\bpkn\b/i, label: 'PPKn' },
+  { pattern: /\bpendidikan\s+agama\s+islam\b|\bpai\b|\bpendidikan\s+agama\b/i, label: 'Pendidikan Agama' },
+  { pattern: /\bseni\s+budaya\b|\bsbdp\b|\bseni\s+rupa\b|\bseni\s+musik\b/i, label: 'Seni Budaya' },
+  { pattern: /\bpjok\b|\bpendidikan\s+jasmani\b|\bpenjas\b/i, label: 'PJOK' },
+  { pattern: /\binformatika\b|\btik\b/i, label: 'Informatika' },
+];
+
+function detectSubjectFromTextAndFilename(
+  blocks: DocBlock[],
+  fileName: string
+): string {
+  const topLines = blocks
+    .slice(0, 15)
+    .filter((b): b is Extract<DocBlock, { kind: 'line' }> => b.kind === 'line')
+    .map((b) => b.text)
+    .join(' ');
+
+  for (const item of KNOWN_SUBJECT_PATTERNS) {
+    if (item.pattern.test(topLines)) {
+      return item.label;
+    }
+  }
+
+  const normalizedFile = fileName
+    .replace(/\.docx$/i, '')
+    .replace(/[_-]+/g, ' ');
+  for (const item of KNOWN_SUBJECT_PATTERNS) {
+    if (item.pattern.test(normalizedFile)) {
+      return item.label;
+    }
+  }
+
+  return '';
+}
+
 export async function parseQuestionsFromWordFile(
   file: File,
   defaultSubject: string
@@ -809,18 +855,35 @@ export async function parseQuestionsFromWordFile(
   const htmlDoc = parser.parseFromString(rawHtml, 'text/html');
   await optimizeDocumentImages(htmlDoc);
 
+  const blocks = extractDocumentBlocks(htmlDoc.body);
+  const autoDetectedSubject = detectSubjectFromTextAndFilename(
+    blocks,
+    file.name
+  );
+  const resolvedFallbackSubject =
+    defaultSubject.trim() || autoDetectedSubject || '';
+
   // 1. Check if document uses a 6-8 column bulk question spreadsheet table
-  const bulkTableQuestions = parseBulkQuestionTables(htmlDoc, defaultSubject);
+  const bulkTableQuestions = parseBulkQuestionTables(
+    htmlDoc,
+    resolvedFallbackSubject
+  );
   if (bulkTableQuestions && bulkTableQuestions.length > 0) {
+    const firstDetected =
+      bulkTableQuestions.find((q) => q.subject.trim())?.subject ||
+      autoDetectedSubject;
     return {
       questions: bulkTableQuestions,
       warnings: [],
       missingKeyQuestionIds: [],
+      detectedSubject: firstDetected || undefined,
+      hasExplicitSubjectTags: bulkTableQuestions.some((q) =>
+        Boolean(q.subject.trim() && q.subject.trim() !== resolvedFallbackSubject)
+      ),
     };
   }
 
   // 2. Otherwise parse natural Word document preserving tables, images, and formatting
-  const blocks = extractDocumentBlocks(htmlDoc.body);
   const warnings: string[] = [];
   const drafts: DraftQuestion[] = [];
   const answerKeyLettersMap = new Map<number, OptionLetter[]>();
@@ -830,7 +893,8 @@ export async function parseQuestionsFromWordFile(
   let activeStimulusGroup: StimulusGroup | null = null;
   let unassignedStimulusBlocks: DocBlock[] = [];
 
-  let currentSubject = defaultSubject.trim() || 'Matematika';
+  let currentSubject = resolvedFallbackSubject;
+  let hasExplicitSubjectTags = false;
   let current: DraftQuestion | null = null;
   let lastOptionLetter: OptionLetter | null = null;
   let inPetunjukSection = false;
@@ -970,7 +1034,11 @@ export async function parseQuestionsFromWordFile(
     );
     if (subjectMatch) {
       inPetunjukSection = false;
-      currentSubject = subjectMatch[1].trim().slice(0, 80) || currentSubject;
+      const explicitSub = subjectMatch[1].trim().slice(0, 80);
+      if (explicitSub) {
+        currentSubject = explicitSub;
+        hasExplicitSubjectTags = true;
+      }
       continue;
     }
 
@@ -1429,7 +1497,18 @@ export async function parseQuestionsFromWordFile(
     questions.push(baseQuestion);
   });
 
-  return { questions, warnings, missingKeyQuestionIds };
+  const finalDetectedSubject =
+    autoDetectedSubject ||
+    questions.find((q) => q.subject.trim())?.subject ||
+    undefined;
+
+  return {
+    questions,
+    warnings,
+    missingKeyQuestionIds,
+    detectedSubject: finalDetectedSubject,
+    hasExplicitSubjectTags,
+  };
 }
 
 export async function downloadWordTemplate(): Promise<void> {

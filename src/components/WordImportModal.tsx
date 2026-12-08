@@ -37,12 +37,16 @@ export function WordImportModal({
   onClose,
   onImport,
 }: WordImportModalProps) {
-  const [defaultSubject, setDefaultSubject] = useState('Matematika');
+  const [subjectInput, setSubjectInput] = useState('');
+  const [overrideAllSubjects, setOverrideAllSubjects] = useState(true);
+  const [hasExplicitTags, setHasExplicitTags] = useState(false);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [fileName, setFileName] = useState('');
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [parsedQuestions, setParsedQuestions] = useState<CbtQuestion[]>([]);
+  const [rawParsedQuestions, setRawParsedQuestions] = useState<CbtQuestion[]>(
+    []
+  );
   const [missingKeyIds, setMissingKeyIds] = useState<Set<string>>(new Set());
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState('');
@@ -51,10 +55,13 @@ export function WordImportModal({
 
   useEffect(() => {
     if (isOpen) {
+      setSubjectInput('');
+      setOverrideAllSubjects(true);
+      setHasExplicitTags(false);
       setFileName('');
       setParsing(false);
       setImporting(false);
-      setParsedQuestions([]);
+      setRawParsedQuestions([]);
       setMissingKeyIds(new Set());
       setWarnings([]);
       setError('');
@@ -73,13 +80,28 @@ export function WordImportModal({
 
   if (!isOpen) return null;
 
+  const trimmedSubjectInput = subjectInput.trim();
+  const parsedQuestions = rawParsedQuestions.map((q) => {
+    const resolvedSubject = overrideAllSubjects
+      ? trimmedSubjectInput || q.subject.trim()
+      : q.subject.trim() || trimmedSubjectInput;
+    return {
+      ...q,
+      subject: resolvedSubject,
+    };
+  });
+
+  const anyQuestionMissingSubject = parsedQuestions.some(
+    (q) => !q.subject.trim()
+  );
+
   const processFile = async (file: File) => {
     const lowerName = file.name.toLowerCase();
     if (!lowerName.endsWith('.docx')) {
       setError(
         'Format file harus .docx (Microsoft Word modern). Jika file masih .doc, simpan ulang sebagai .docx di Word.'
       );
-      setParsedQuestions([]);
+      setRawParsedQuestions([]);
       setMissingKeyIds(new Set());
       setWarnings([]);
       return;
@@ -93,11 +115,23 @@ export function WordImportModal({
     try {
       const result = await parseQuestionsFromWordFile(
         file,
-        defaultSubject.trim() || 'Matematika'
+        subjectInput.trim()
       );
-      setParsedQuestions(result.questions);
+      setRawParsedQuestions(result.questions);
       setMissingKeyIds(new Set(result.missingKeyQuestionIds));
       setWarnings(result.warnings);
+      setHasExplicitTags(result.hasExplicitSubjectTags);
+
+      if (result.hasExplicitSubjectTags) {
+        setOverrideAllSubjects(false);
+      } else {
+        setOverrideAllSubjects(true);
+      }
+
+      if (!subjectInput.trim() && result.detectedSubject) {
+        setSubjectInput(result.detectedSubject);
+      }
+
       if (result.questions.length === 0) {
         setError(
           'Tidak ditemukan soal pada file Word ini. Pastikan naskah memiliki nomor soal (1., 2., ...) serta pilihan A–D atau tabel Pernyataan Benar/Salah.'
@@ -107,7 +141,7 @@ export function WordImportModal({
       setError(
         'Gagal membaca file Word. Pastikan file tidak rusak atau terproteksi kata sandi.'
       );
-      setParsedQuestions([]);
+      setRawParsedQuestions([]);
       setMissingKeyIds(new Set());
     } finally {
       setParsing(false);
@@ -123,7 +157,7 @@ export function WordImportModal({
   };
 
   const toggleQuestionKey = (qId: string, letter: OptionLetter) => {
-    setParsedQuestions((prev) =>
+    setRawParsedQuestions((prev) =>
       prev.map((q) => {
         if (q.id !== qId) return q;
         if (q.questionType === 'multiple_response') {
@@ -161,7 +195,7 @@ export function WordImportModal({
     rowIdx: number,
     value: TrueFalseValue
   ) => {
-    setParsedQuestions((prev) =>
+    setRawParsedQuestions((prev) =>
       prev.map((q) => {
         if (q.id !== qId || !q.statements) return q;
         return {
@@ -181,6 +215,13 @@ export function WordImportModal({
 
   const handleConfirmImport = async () => {
     if (parsedQuestions.length === 0 || importing) return;
+    if (anyQuestionMissingSubject) {
+      setError(
+        'Silakan isi nama Mata Pelajaran soal terlebih dahulu sebelum menyimpan ke sistem.'
+      );
+      return;
+    }
+
     setImporting(true);
     setError('');
     try {
@@ -215,7 +256,7 @@ export function WordImportModal({
               </h2>
               <p className="text-sm text-slate-500">
                 Mengolah naskah Word lengkap (PG, PG Kompleks, Tabel Benar–Salah,
-                Tabel Data, dan Gambar) agar tampil persis seperti dokumen asli.
+                Tabel Data, dan Gambar) sesuai mata pelajaran soal yang diunggah.
               </p>
             </div>
           </div>
@@ -256,32 +297,48 @@ export function WordImportModal({
             </button>
           </div>
 
-          {/* Default Subject & File Picker */}
+          {/* Subject & Storage Mode */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="word-default-subject"
                 className="mb-1.5 block text-sm font-semibold text-slate-800"
               >
-                Mata Pelajaran Default
+                Mata Pelajaran Soal
               </label>
               <input
                 id="word-default-subject"
                 type="text"
                 list="word-subject-list"
-                value={defaultSubject}
-                onChange={(e) => setDefaultSubject(e.target.value)}
-                placeholder="Contoh: Matematika"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                value={subjectInput}
+                onChange={(e) => {
+                  setSubjectInput(e.target.value);
+                  if (error) setError('');
+                }}
+                placeholder="Otomatis dari file, atau ketik misal: IPAS, Bahasa Indonesia"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
               />
               <datalist id="word-subject-list">
                 {defaultSubjectSuggestions.map((sub) => (
                   <option key={sub} value={sub} />
                 ))}
               </datalist>
-              <p className="mt-1 text-xs text-slate-500">
-                Dipakai jika file Word tidak mencantumkan baris Mapel.
-              </p>
+              {hasExplicitTags && rawParsedQuestions.length > 0 ? (
+                <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={overrideAllSubjects}
+                    onChange={(e) => setOverrideAllSubjects(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-600"
+                  />
+                  <span>Terapkan mata pelajaran ini ke semua soal di file</span>
+                </label>
+              ) : (
+                <p className="mt-1 text-xs text-slate-500">
+                  Anda dapat mengetik atau mengubah nama mata pelajaran sebelum
+                  maupun sesudah memilih file Word.
+                </p>
+              )}
             </div>
 
             <div>
@@ -312,6 +369,10 @@ export function WordImportModal({
                   Ganti Semua Soal Lama
                 </button>
               </div>
+              <p className="mt-1 text-xs text-slate-500">
+                Pilih &quot;Ganti Semua Soal Lama&quot; jika ingin mengganti total
+                bank soal dengan file baru ini.
+              </p>
             </div>
           </div>
 
@@ -409,7 +470,15 @@ export function WordImportModal({
                         <p className="text-xs font-semibold text-slate-500">
                           <span className="text-sky-700">Soal {idx + 1}</span>
                           <span aria-hidden="true"> · </span>
-                          <span>{q.subject}</span>
+                          <span
+                            className={
+                              q.subject.trim()
+                                ? 'text-slate-700'
+                                : 'text-rose-600'
+                            }
+                          >
+                            {q.subject.trim() || 'Mata pelajaran belum diisi'}
+                          </span>
                           {q.questionType === 'multiple_response' && (
                             <>
                               <span aria-hidden="true"> · </span>
@@ -587,7 +656,12 @@ export function WordImportModal({
           </button>
           <button
             type="button"
-            disabled={parsedQuestions.length === 0 || parsing || importing}
+            disabled={
+              parsedQuestions.length === 0 ||
+              anyQuestionMissingSubject ||
+              parsing ||
+              importing
+            }
             onClick={() => void handleConfirmImport()}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-bold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
           >

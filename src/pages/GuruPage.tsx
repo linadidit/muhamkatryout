@@ -124,7 +124,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     useState<CbtQuestion | null>(null);
   const [questionType, setQuestionType] =
     useState<QuestionType>('multiple_choice');
-  const [subject, setSubject] = useState('Matematika');
+  const [subject, setSubject] = useState('');
   const [questionText, setQuestionText] = useState('');
   const [optionA, setOptionA] = useState('');
   const [optionB, setOptionB] = useState('');
@@ -312,7 +312,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setEditingOrderIndex(undefined);
     setEditingRichSource(null);
     setQuestionType('multiple_choice');
-    setSubject('Matematika');
+    setSubject('');
     setQuestionText('');
     setOptionA('');
     setOptionB('');
@@ -1062,8 +1062,8 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                         setSubject(e.target.value);
                         if (formError) setFormError('');
                       }}
-                      placeholder="Pilih atau ketik nama mata pelajaran"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                      placeholder="Ketik atau pilih mata pelajaran (misal: IPAS, Bahasa Indonesia)"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                     />
                     <datalist id="subject-suggestions">
                       {subjectInputSuggestions.map((sub) => (

@@ -159,49 +159,6 @@ export async function ensureDefaultExamData(): Promise<void> {
         await batch.commit();
         return;
       }
-
-      const existingSettings = settingsSnap.data() as CbtSettings;
-      if ((existingSettings.mathPackVersion ?? 1) < CURRENT_MATH_PACK_VERSION) {
-        const existingSnap = await getDocs(
-          query(collection(db, 'questions'), limit(300))
-        );
-        const batch = writeBatch(db);
-
-        const mathQuestions = DEFAULT_QUESTIONS.filter(
-          (q) => q.subject === 'Matematika'
-        );
-
-        let nonMathOrder = mathQuestions.length;
-        existingSnap.docs.forEach((docSnap) => {
-          const data = docSnap.data() as CbtQuestion;
-          if (data.subject?.trim().toLowerCase() === 'matematika') {
-            batch.delete(docSnap.ref);
-          } else {
-            batch.update(docSnap.ref, {
-              orderIndex: Math.min(10000, nonMathOrder++),
-            });
-          }
-        });
-
-        mathQuestions.forEach((q, idx) => {
-          batch.set(
-            doc(db, 'questions', q.id),
-            serializeQuestionPayload(q, idx, now)
-          );
-        });
-
-        batch.set(settingsRef, {
-          appTitle: existingSettings.appTitle?.trim() || DEFAULT_APP_TITLE,
-          durationMinutes:
-            existingSettings.durationMinutes || DEFAULT_EXAM_DURATION_MINUTES,
-          guruPin: existingSettings.guruPin?.trim() || DEFAULT_GURU_PIN,
-          defaultSeeded: true,
-          mathPackVersion: CURRENT_MATH_PACK_VERSION,
-          updatedAt: now,
-        });
-
-        await batch.commit();
-      }
     } catch (error) {
       initPromise = null;
       handleFirestoreError(error, OperationType.WRITE, 'settings/exam');

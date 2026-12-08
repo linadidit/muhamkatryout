@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Download,
   FileText,
@@ -8,11 +9,17 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { OPTION_LETTERS, type CbtQuestion } from '../types/cbt';
+import {
+  OPTION_LETTERS,
+  type CbtQuestion,
+  type OptionLetter,
+  type TrueFalseValue,
+} from '../types/cbt';
 import {
   downloadWordTemplate,
   parseQuestionsFromWordFile,
 } from '../lib/wordQuestionParser';
+import { RichContent } from './RichContent';
 
 interface WordImportModalProps {
   isOpen: boolean;
@@ -36,6 +43,7 @@ export function WordImportModal({
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [parsedQuestions, setParsedQuestions] = useState<CbtQuestion[]>([]);
+  const [missingKeyIds, setMissingKeyIds] = useState<Set<string>>(new Set());
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState('');
 
@@ -47,6 +55,7 @@ export function WordImportModal({
       setParsing(false);
       setImporting(false);
       setParsedQuestions([]);
+      setMissingKeyIds(new Set());
       setWarnings([]);
       setError('');
       setReplaceExisting(false);
@@ -71,6 +80,7 @@ export function WordImportModal({
         'Format file harus .docx (Microsoft Word modern). Jika file masih .doc, simpan ulang sebagai .docx di Word.'
       );
       setParsedQuestions([]);
+      setMissingKeyIds(new Set());
       setWarnings([]);
       return;
     }
@@ -86,10 +96,11 @@ export function WordImportModal({
         defaultSubject.trim() || 'Matematika'
       );
       setParsedQuestions(result.questions);
+      setMissingKeyIds(new Set(result.missingKeyQuestionIds));
       setWarnings(result.warnings);
       if (result.questions.length === 0) {
         setError(
-          'Tidak ditemukan soal lengkap dengan opsi A–D dan kunci jawaban di file Word ini. Silakan unduh contoh template untuk melihat format yang didukung.'
+          'Tidak ditemukan soal pada file Word ini. Pastikan naskah memiliki nomor soal (1., 2., ...) serta pilihan A–D atau tabel Pernyataan Benar/Salah.'
         );
       }
     } catch {
@@ -97,6 +108,7 @@ export function WordImportModal({
         'Gagal membaca file Word. Pastikan file tidak rusak atau terproteksi kata sandi.'
       );
       setParsedQuestions([]);
+      setMissingKeyIds(new Set());
     } finally {
       setParsing(false);
     }
@@ -108,6 +120,63 @@ export function WordImportModal({
     if (file) {
       void processFile(file);
     }
+  };
+
+  const toggleQuestionKey = (qId: string, letter: OptionLetter) => {
+    setParsedQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        if (q.questionType === 'multiple_response') {
+          const currentKeys = q.correctAnswers?.length
+            ? q.correctAnswers
+            : [q.correctAnswer];
+          const exists = currentKeys.includes(letter);
+          const nextKeys = exists
+            ? currentKeys.filter((k) => k !== letter)
+            : OPTION_LETTERS.filter(
+                (l) => l === letter || currentKeys.includes(l)
+              );
+          if (nextKeys.length === 0) return q;
+          return {
+            ...q,
+            correctAnswer: nextKeys[0],
+            correctAnswers: nextKeys,
+          };
+        }
+        return {
+          ...q,
+          correctAnswer: letter,
+        };
+      })
+    );
+    setMissingKeyIds((prev) => {
+      const next = new Set(prev);
+      next.delete(qId);
+      return next;
+    });
+  };
+
+  const setTrueFalseKey = (
+    qId: string,
+    rowIdx: number,
+    value: TrueFalseValue
+  ) => {
+    setParsedQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId || !q.statements) return q;
+        return {
+          ...q,
+          statements: q.statements.map((stmt, idx) =>
+            idx === rowIdx ? { ...stmt, correctAnswer: value } : stmt
+          ),
+        };
+      })
+    );
+    setMissingKeyIds((prev) => {
+      const next = new Set(prev);
+      next.delete(qId);
+      return next;
+    });
   };
 
   const handleConfirmImport = async () => {
@@ -130,7 +199,7 @@ export function WordImportModal({
       aria-modal="true"
       aria-labelledby="word-import-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
         {/* Modal Header */}
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
           <div className="flex items-center gap-3">
@@ -145,7 +214,8 @@ export function WordImportModal({
                 Upload Soal dari File Word (.docx)
               </h2>
               <p className="text-sm text-slate-500">
-                Impor banyak soal sekaligus tanpa mengetik satu per satu.
+                Mengolah naskah Word lengkap (PG, PG Kompleks, Tabel Benar–Salah,
+                Tabel Data, dan Gambar) agar tampil persis seperti dokumen asli.
               </p>
             </div>
           </div>
@@ -166,14 +236,14 @@ export function WordImportModal({
           {/* Format Help & Template Download */}
           <div className="flex flex-col justify-between gap-4 rounded-2xl border border-sky-200 bg-sky-50/70 p-4 sm:flex-row sm:items-center">
             <div className="space-y-1 text-xs leading-relaxed text-sky-950 sm:text-sm">
-              <p className="font-bold">Format yang didukung:</p>
+              <p className="font-bold">Mendukung format naskah Word langsung:</p>
               <p>
-                Nomor soal (<span className="font-mono">1. ...</span>), opsi (
-                <span className="font-mono">A.</span> s/d{' '}
-                <span className="font-mono">D.</span>), dan kunci (
-                <span className="font-mono">Kunci: B</span> atau tanda{' '}
-                <span className="font-mono">*</span> pada opsi benar), atau
-                tabel Word 6–8 kolom.
+                Pilihan Ganda (<span className="font-mono">A–D</span>), Pilihan
+                Ganda Kompleks (<span className="font-mono">□ A–D</span>), Tabel
+                Kategori <span className="font-mono">Pernyataan | Benar | Salah</span>,
+                stimulus tabel/gambar untuk beberapa nomor, serta bagian{' '}
+                <span className="font-mono">Kunci jawaban dan pembahasan</span>{' '}
+                di akhir dokumen.
               </p>
             </div>
             <button
@@ -267,7 +337,7 @@ export function WordImportModal({
                     aria-hidden="true"
                   />
                   <p className="mt-2.5 text-sm font-semibold text-slate-700">
-                    Membaca isi file Word...
+                    Membaca isi, tabel, dan gambar dari file Word...
                   </p>
                 </>
               ) : (
@@ -282,7 +352,8 @@ export function WordImportModal({
                       : 'Klik untuk memilih file Word (.docx)'}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Mendukung file Microsoft Word (.docx) hingga ratusan soal
+                    Mendukung file Microsoft Word (.docx) lengkap dengan tabel,
+                    gambar, dan pembahasan kunci
                   </p>
                 </>
               )}
@@ -315,69 +386,190 @@ export function WordImportModal({
           {/* Parsed Questions Preview */}
           {parsedQuestions.length > 0 && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-display text-base font-bold text-slate-900">
                   Pratinjau Soal Terbaca ({parsedQuestions.length} Soal)
                 </h3>
                 <span className="text-xs font-semibold text-emerald-700">
-                  Siap disimpan ke sistem
+                  Klik opsi atau kotak Benar/Salah jika ingin menyesuaikan kunci
                 </span>
               </div>
 
-              <div className="max-h-72 space-y-2.5 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-3">
-                {parsedQuestions.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="rounded-xl border border-slate-200 bg-white p-3.5 text-sm"
-                  >
-                    <p className="text-xs font-semibold text-slate-500">
-                      <span className="text-sky-700">Soal {idx + 1}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span>{q.subject}</span>
-                      {q.questionType === 'multiple_response' && (
-                        <>
+              <div className="max-h-96 space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+                {parsedQuestions.map((q, idx) => {
+                  const isMissingKey = missingKeyIds.has(q.id);
+                  return (
+                    <div
+                      key={q.id}
+                      className={`rounded-xl border bg-white p-4 text-sm ${
+                        isMissingKey ? 'border-amber-300' : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-500">
+                          <span className="text-sky-700">Soal {idx + 1}</span>
                           <span aria-hidden="true"> · </span>
-                          <span className="text-emerald-700">
-                            Pilihan Ganda Kompleks
+                          <span>{q.subject}</span>
+                          {q.questionType === 'multiple_response' && (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              <span className="text-emerald-700">
+                                Pilihan Ganda Kompleks
+                              </span>
+                            </>
+                          )}
+                          {q.questionType === 'true_false_table' && (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              <span className="text-sky-700">
+                                Tabel Benar–Salah
+                              </span>
+                            </>
+                          )}
+                        </p>
+                        {isMissingKey && (
+                          <span className="text-xs font-bold text-amber-700">
+                            Kunci belum terdeteksi — silakan pilih
                           </span>
-                        </>
+                        )}
+                      </div>
+
+                      <div className="mt-2 font-semibold text-slate-900">
+                        <RichContent
+                          html={q.questionHtml}
+                          fallbackText={q.question}
+                          variant="compact"
+                        />
+                      </div>
+
+                      {q.questionType === 'true_false_table' &&
+                      q.statements?.length ? (
+                        <div className="mt-3 overflow-x-auto rounded-xl border border-slate-300">
+                          <table className="w-full min-w-[380px] border-collapse text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-300 bg-sky-50/90 font-bold text-slate-900">
+                                <th className="px-3 py-2">Pernyataan</th>
+                                <th className="w-20 border-l border-slate-300 px-2 py-2 text-center">
+                                  Benar
+                                </th>
+                                <th className="w-20 border-l border-slate-300 px-2 py-2 text-center">
+                                  Salah
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {q.statements.map((stmt, rowIdx) => (
+                                <tr key={`${stmt.label}-${rowIdx}`}>
+                                  <td className="px-3 py-2 text-slate-800">
+                                    <span className="font-bold">
+                                      {stmt.label}.
+                                    </span>{' '}
+                                    <RichContent
+                                      html={stmt.textHtml}
+                                      fallbackText={stmt.text}
+                                      variant="inline"
+                                    />
+                                  </td>
+                                  {(['Benar', 'Salah'] as const).map((col) => {
+                                    const isKey = stmt.correctAnswer === col;
+                                    return (
+                                      <td
+                                        key={col}
+                                        className={`border-l border-slate-200 p-0 text-center ${
+                                          isKey ? 'bg-emerald-50' : ''
+                                        }`}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setTrueFalseKey(q.id, rowIdx, col)
+                                          }
+                                          aria-label={`Setel kunci pernyataan ${stmt.label} menjadi ${col}`}
+                                          className="flex min-h-[38px] w-full items-center justify-center p-1.5"
+                                        >
+                                          <span
+                                            className={`inline-flex h-5 w-5 items-center justify-center rounded border ${
+                                              isKey
+                                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                                : 'border-slate-300 bg-white'
+                                            }`}
+                                          >
+                                            {isKey && (
+                                              <Check
+                                                className="h-3.5 w-3.5 stroke-[3]"
+                                                aria-hidden="true"
+                                              />
+                                            )}
+                                          </span>
+                                        </button>
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          {OPTION_LETTERS.map((letter, optIdx) => {
+                            const keys =
+                              q.questionType === 'multiple_response' &&
+                              q.correctAnswers?.length
+                                ? q.correctAnswers
+                                : [q.correctAnswer];
+                            const isKey = keys.includes(letter);
+                            return (
+                              <button
+                                key={letter}
+                                type="button"
+                                onClick={() => toggleQuestionKey(q.id, letter)}
+                                className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                                  isKey
+                                    ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-950'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                <span className="flex items-start gap-1.5 break-words">
+                                  {q.questionType === 'multiple_response' && (
+                                    <span
+                                      className={`mt-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                                        isKey
+                                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                                          : 'border-slate-400 bg-white'
+                                      }`}
+                                    >
+                                      {isKey && (
+                                        <Check
+                                          className="h-2.5 w-2.5 stroke-[3]"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                    </span>
+                                  )}
+                                  <span>
+                                    <strong>{letter}.</strong>{' '}
+                                    <RichContent
+                                      html={q.optionsHtml?.[optIdx]}
+                                      fallbackText={q.options[optIdx]}
+                                      variant="inline"
+                                    />
+                                  </span>
+                                </span>
+                                {isKey && (
+                                  <CheckCircle2
+                                    className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
-                    </p>
-                    <p className="mt-1 font-semibold text-slate-900">
-                      {q.question}
-                    </p>
-                    <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                      {OPTION_LETTERS.map((letter, optIdx) => {
-                        const keys =
-                          q.questionType === 'multiple_response' &&
-                          q.correctAnswers?.length
-                            ? q.correctAnswers
-                            : [q.correctAnswer];
-                        const isKey = keys.includes(letter);
-                        return (
-                          <div
-                            key={letter}
-                            className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
-                              isKey
-                                ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-950'
-                                : 'border-slate-200 bg-slate-50 text-slate-700'
-                            }`}
-                          >
-                            <span className="truncate">
-                              <strong>{letter}.</strong> {q.options[optIdx]}
-                            </span>
-                            {isKey && (
-                              <CheckCircle2
-                                className="h-3.5 w-3.5 shrink-0 text-emerald-600"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

@@ -62,6 +62,7 @@ import {
 } from '../lib/firestoreSync';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { WordImportModal } from '../components/WordImportModal';
+import { RichContent } from '../components/RichContent';
 
 interface GuruPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -119,6 +120,8 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [editingOrderIndex, setEditingOrderIndex] = useState<number | undefined>(
     undefined
   );
+  const [editingRichSource, setEditingRichSource] =
+    useState<CbtQuestion | null>(null);
   const [questionType, setQuestionType] =
     useState<QuestionType>('multiple_choice');
   const [subject, setSubject] = useState('Matematika');
@@ -307,6 +310,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const resetForm = () => {
     setEditingId(null);
     setEditingOrderIndex(undefined);
+    setEditingRichSource(null);
     setQuestionType('multiple_choice');
     setSubject('Matematika');
     setQuestionText('');
@@ -363,10 +367,20 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
             `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           subject: trimmedSubject,
           question: trimmedQuestion,
+          questionHtml:
+            editingRichSource &&
+            editingRichSource.question.trim() === trimmedQuestion
+              ? editingRichSource.questionHtml
+              : undefined,
           questionType: 'true_false_table',
           options: ['Benar', 'Salah', '-', '-'],
           correctAnswer: 'A',
-          statements: cleanedStatements,
+          statements: cleanedStatements.map((s, idx) => {
+            const orig = editingRichSource?.statements?.[idx];
+            return orig && orig.text.trim() === s.text && orig.textHtml
+              ? { ...s, textHtml: orig.textHtml }
+              : s;
+          }),
           orderIndex: nextOrderIndex,
         };
 
@@ -427,8 +441,18 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
           `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         subject: trimmedSubject,
         question: trimmedQuestion,
+        questionHtml:
+          editingRichSource &&
+          editingRichSource.question.trim() === trimmedQuestion
+            ? editingRichSource.questionHtml
+            : undefined,
         questionType: isMulti ? 'multiple_response' : 'multiple_choice',
         options: opts,
+        optionsHtml:
+          editingRichSource?.optionsHtml &&
+          opts.every((o, idx) => o === editingRichSource.options[idx].trim())
+            ? editingRichSource.optionsHtml
+            : undefined,
         correctAnswer: isMulti ? sortedMulti[0] : correctAnswer,
         correctAnswers: isMulti ? sortedMulti : undefined,
         orderIndex: nextOrderIndex,
@@ -457,6 +481,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     const isMulti = q.questionType === 'multiple_response';
     setEditingId(q.id);
     setEditingOrderIndex(q.orderIndex);
+    setEditingRichSource(q);
     setQuestionType(
       isTf
         ? 'true_false_table'
@@ -1431,9 +1456,13 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                           </div>
                         </div>
 
-                        <p className="mt-2.5 whitespace-pre-line text-base font-semibold leading-relaxed text-slate-900">
-                          {q.question}
-                        </p>
+                        <div className="mt-2.5 text-base font-semibold leading-relaxed text-slate-900">
+                          <RichContent
+                            html={q.questionHtml}
+                            fallbackText={q.question}
+                            variant="compact"
+                          />
+                        </div>
 
                         {q.questionType === 'true_false_table' &&
                         q.statements?.length ? (
@@ -1457,7 +1486,11 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                                       <span className="font-bold">
                                         {stmt.label}.
                                       </span>{' '}
-                                      {stmt.text}
+                                      <RichContent
+                                        html={stmt.textHtml}
+                                        fallbackText={stmt.text}
+                                        variant="inline"
+                                      />
                                     </td>
                                     {(['Benar', 'Salah'] as const).map(
                                       (col) => {
@@ -1532,7 +1565,11 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                                         <span className="font-bold">
                                           {letter}.
                                         </span>{' '}
-                                        {q.options[optIdx]}
+                                        <RichContent
+                                          html={q.optionsHtml?.[optIdx]}
+                                          fallbackText={q.options[optIdx]}
+                                          variant="inline"
+                                        />
                                       </span>
                                     </span>
                                     {isKey && (
@@ -1560,7 +1597,11 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                                 >
                                   <span className="break-words">
                                     <span className="font-bold">{letter}.</span>{' '}
-                                    {q.options[optIdx]}
+                                    <RichContent
+                                      html={q.optionsHtml?.[optIdx]}
+                                      fallbackText={q.options[optIdx]}
+                                      variant="inline"
+                                    />
                                   </span>
                                   {isKey && (
                                     <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-700">

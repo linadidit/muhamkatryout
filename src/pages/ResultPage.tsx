@@ -18,6 +18,7 @@ import {
   formatDateTimeId,
   getLastResultPayload,
 } from '../lib/storage';
+import { RichContent } from '../components/RichContent';
 
 interface ResultPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -266,9 +267,13 @@ export function ResultPage({ onNavigate }: ResultPageProps) {
                         )}
                       </span>
                     </div>
-                    <p className="mt-1.5 whitespace-pre-line text-sm font-semibold text-slate-900 sm:text-base">
-                      {item.question}
-                    </p>
+                    <div className="mt-1.5 text-sm font-semibold text-slate-900 sm:text-base">
+                      <RichContent
+                        html={item.questionHtml}
+                        fallbackText={item.question}
+                        variant="compact"
+                      />
+                    </div>
                     {item.questionType === 'true_false_table' &&
                     item.statements?.length ? (
                       <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
@@ -294,7 +299,11 @@ export function ResultPage({ onNavigate }: ResultPageProps) {
                                     <span className="font-semibold">
                                       {stmt.label}.
                                     </span>{' '}
-                                    {stmt.text}
+                                    <RichContent
+                                      html={stmt.textHtml}
+                                      fallbackText={stmt.text}
+                                      variant="inline"
+                                    />
                                   </td>
                                   <td
                                     className={`border-l border-slate-200 px-3 py-2 text-center font-semibold ${
@@ -319,7 +328,7 @@ export function ResultPage({ onNavigate }: ResultPageProps) {
                         <p className="text-slate-500 italic">
                           Pilihan ganda kompleks — pilih semua jawaban yang benar.
                         </p>
-                        <p className="text-slate-600">
+                        <div className="text-slate-600">
                           Jawabanmu:{' '}
                           <span
                             className={`font-semibold ${
@@ -327,53 +336,83 @@ export function ResultPage({ onNavigate }: ResultPageProps) {
                             }`}
                           >
                             {item.selectedAnswers && item.selectedAnswers.length > 0
-                              ? item.selectedAnswers
-                                  .map(
-                                    (l) =>
-                                      `${l}. ${item.options[OPTION_LETTERS.indexOf(l)]}`
-                                  )
-                                  .join(' · ')
+                              ? item.selectedAnswers.map((l, i) => {
+                                  const optIdx = OPTION_LETTERS.indexOf(l);
+                                  return (
+                                    <span key={l}>
+                                      {i > 0 && ' · '}
+                                      {l}.{' '}
+                                      <RichContent
+                                        html={item.optionsHtml?.[optIdx]}
+                                        fallbackText={item.options[optIdx]}
+                                        variant="inline"
+                                      />
+                                    </span>
+                                  );
+                                })
                               : 'Tidak dijawab'}
                           </span>
-                        </p>
+                        </div>
                         {!item.isCorrect && (
-                          <p className="text-slate-600">
+                          <div className="text-slate-600">
                             Jawaban Benar:{' '}
                             <span className="font-semibold text-emerald-700">
                               {(item.correctAnswers?.length
                                 ? item.correctAnswers
                                 : [item.correctAnswer]
-                              )
-                                .map(
-                                  (l) =>
-                                    `${l}. ${item.options[OPTION_LETTERS.indexOf(l)]}`
-                                )
-                                .join(' · ')}
+                              ).map((l, i) => {
+                                const optIdx = OPTION_LETTERS.indexOf(l);
+                                return (
+                                  <span key={l}>
+                                    {i > 0 && ' · '}
+                                    {l}.{' '}
+                                    <RichContent
+                                      html={item.optionsHtml?.[optIdx]}
+                                      fallbackText={item.options[optIdx]}
+                                      variant="inline"
+                                    />
+                                  </span>
+                                );
+                              })}
                             </span>
-                          </p>
+                          </div>
                         )}
                       </div>
                     ) : (
                       <div className="mt-2 space-y-1 text-xs sm:text-sm">
-                        <p className="text-slate-600">
+                        <div className="text-slate-600">
                           Jawabanmu:{' '}
                           <span
                             className={`font-semibold ${
                               item.isCorrect ? 'text-emerald-700' : 'text-rose-700'
                             }`}
                           >
-                            {item.selectedAnswer && selectedIdx >= 0
-                              ? `${item.selectedAnswer}. ${item.options[selectedIdx]}`
-                              : 'Tidak dijawab'}
+                            {item.selectedAnswer && selectedIdx >= 0 ? (
+                              <>
+                                {item.selectedAnswer}.{' '}
+                                <RichContent
+                                  html={item.optionsHtml?.[selectedIdx]}
+                                  fallbackText={item.options[selectedIdx]}
+                                  variant="inline"
+                                />
+                              </>
+                            ) : (
+                              'Tidak dijawab'
+                            )}
                           </span>
-                        </p>
+                        </div>
                         {!item.isCorrect && (
-                          <p className="text-slate-600">
+                          <div className="text-slate-600">
                             Jawaban Benar:{' '}
                             <span className="font-semibold text-emerald-700">
-                              {item.correctAnswer}. {item.options[correctIdx]}
+                              {item.correctAnswer}.{' '}
+                              <RichContent
+                                html={item.optionsHtml?.[correctIdx]}
+                                fallbackText={item.options[correctIdx]}
+                                variant="inline"
+                              />
                             </span>
-                          </p>
+                          </div>
                         )}
                       </div>
                     )}

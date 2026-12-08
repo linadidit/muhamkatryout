@@ -27,7 +27,7 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 export const DEFAULT_EXAM_DURATION_MINUTES = 30;
 export const DEFAULT_APP_TITLE = 'Ujian Pintar SD/MI';
 export const DEFAULT_GURU_PIN = '1234';
-export const CURRENT_MATH_PACK_VERSION = 4;
+export const CURRENT_MATH_PACK_VERSION = 5;
 
 function serializeQuestionPayload(
   q: CbtQuestion,
@@ -48,21 +48,24 @@ function serializeQuestionPayload(
     ? OPTION_LETTERS.filter((letter) => q.correctAnswers?.includes(letter))
     : [];
 
-  const base = {
+  const trimmedQuestionHtml = q.questionHtml?.trim().slice(0, 100000);
+  const cleanOptions = [
+    (q.options?.[0] || '-').trim().slice(0, 500) || '-',
+    (q.options?.[1] || '-').trim().slice(0, 500) || '-',
+    (q.options?.[2] || '-').trim().slice(0, 500) || '-',
+    (q.options?.[3] || '-').trim().slice(0, 500) || '-',
+  ];
+
+  const payload: Record<string, unknown> = {
     id: q.id,
     subject: q.subject.trim().slice(0, 80),
-    question: q.question.trim().slice(0, 2000),
+    question: (q.question.trim() || '-').slice(0, 2000),
     questionType: isTf
       ? ('true_false_table' as const)
       : isMulti
         ? ('multiple_response' as const)
         : ('multiple_choice' as const),
-    options: [
-      (q.options?.[0] || '-').trim().slice(0, 500) || '-',
-      (q.options?.[1] || '-').trim().slice(0, 500) || '-',
-      (q.options?.[2] || '-').trim().slice(0, 500) || '-',
-      (q.options?.[3] || '-').trim().slice(0, 500) || '-',
-    ],
+    options: cleanOptions,
     correctAnswer:
       isMulti && sortedMultiKeys.length > 0
         ? sortedMultiKeys[0]
@@ -71,25 +74,44 @@ function serializeQuestionPayload(
     updatedAt: now,
   };
 
+  if (trimmedQuestionHtml) {
+    payload.questionHtml = trimmedQuestionHtml;
+  }
+
+  if (
+    !isTf &&
+    Array.isArray(q.optionsHtml) &&
+    q.optionsHtml.length === 4
+  ) {
+    const cleanOptsHtml = [
+      (q.optionsHtml[0]?.trim() || cleanOptions[0]).slice(0, 20000) || '-',
+      (q.optionsHtml[1]?.trim() || cleanOptions[1]).slice(0, 20000) || '-',
+      (q.optionsHtml[2]?.trim() || cleanOptions[2]).slice(0, 20000) || '-',
+      (q.optionsHtml[3]?.trim() || cleanOptions[3]).slice(0, 20000) || '-',
+    ];
+    payload.optionsHtml = cleanOptsHtml;
+  }
+
   if (isTf && q.statements) {
-    return {
-      ...base,
-      statements: q.statements.slice(0, 6).map((s, idx) => ({
+    payload.statements = q.statements.slice(0, 6).map((s, idx) => {
+      const item: Record<string, string> = {
         label: (s.label || String.fromCharCode(97 + idx)).trim().slice(0, 16),
-        text: s.text.trim().slice(0, 500),
+        text: (s.text.trim() || '-').slice(0, 500),
         correctAnswer: s.correctAnswer === 'Salah' ? 'Salah' : 'Benar',
-      })),
-    };
+      };
+      const stmtHtml = s.textHtml?.trim().slice(0, 5000);
+      if (stmtHtml) {
+        item.textHtml = stmtHtml;
+      }
+      return item;
+    });
   }
 
   if (isMulti && sortedMultiKeys.length > 0) {
-    return {
-      ...base,
-      correctAnswers: sortedMultiKeys,
-    };
+    payload.correctAnswers = sortedMultiKeys;
   }
 
-  return base;
+  return payload;
 }
 
 export function makeIdentityKey(studentName: string, schoolName: string): string {

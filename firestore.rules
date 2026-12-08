@@ -28,18 +28,20 @@ service cloud.firestore {
     function isValidTrueFalseStatement(item) {
       return item is map
         && item.keys().hasAll(['label', 'text', 'correctAnswer'])
-        && item.keys().hasOnly(['label', 'text', 'correctAnswer'])
+        && item.keys().hasOnly(['label', 'text', 'textHtml', 'correctAnswer'])
         && isNonEmptyString(item.label, 16)
         && isNonEmptyString(item.text, 500)
+        && (!('textHtml' in item) || isNonEmptyString(item.textHtml, 5000))
         && item.correctAnswer in ['Benar', 'Salah'];
     }
 
     function isValidQuestion(data) {
       return data.keys().hasAll(['id', 'subject', 'question', 'options', 'correctAnswer', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'subject', 'question', 'questionType', 'options', 'correctAnswer', 'correctAnswers', 'statements', 'orderIndex', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'subject', 'question', 'questionHtml', 'questionType', 'options', 'optionsHtml', 'correctAnswer', 'correctAnswers', 'statements', 'orderIndex', 'updatedAt'])
         && isValidId(data.id)
         && isNonEmptyString(data.subject, 80)
         && isNonEmptyString(data.question, 2000)
+        && (!('questionHtml' in data) || isNonEmptyString(data.questionHtml, 100000))
         && (!('questionType' in data) || data.questionType in ['multiple_choice', 'multiple_response', 'true_false_table'])
         && data.options is list
         && data.options.size() == 4
@@ -47,6 +49,14 @@ service cloud.firestore {
         && isNonEmptyString(data.options[1], 500)
         && isNonEmptyString(data.options[2], 500)
         && isNonEmptyString(data.options[3], 500)
+        && (!('optionsHtml' in data) || (
+          data.optionsHtml is list
+          && data.optionsHtml.size() == 4
+          && isNonEmptyString(data.optionsHtml[0], 20000)
+          && isNonEmptyString(data.optionsHtml[1], 20000)
+          && isNonEmptyString(data.optionsHtml[2], 20000)
+          && isNonEmptyString(data.optionsHtml[3], 20000)
+        ))
         && data.correctAnswer in ['A', 'B', 'C', 'D']
         && (!('correctAnswers' in data) || (
           data.correctAnswers is list

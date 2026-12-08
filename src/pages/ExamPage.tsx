@@ -35,6 +35,7 @@ import {
   updateActiveSessionProgress,
 } from '../lib/firestoreSync';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { RichContent } from '../components/RichContent';
 
 interface ExamPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -147,9 +148,11 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
         return {
           questionId: q.id,
           question: q.question,
+          questionHtml: q.questionHtml,
           questionType: q.questionType,
           subject: q.subject,
           options: q.options,
+          optionsHtml: q.optionsHtml,
           selectedAnswer,
           selectedAnswers,
           correctAnswer: q.correctAnswer,
@@ -475,9 +478,13 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
 
             {/* Question Stem */}
             <div className="mt-6">
-              <h1 className="whitespace-pre-line text-xl font-semibold leading-relaxed text-slate-900 sm:text-2xl sm:leading-relaxed">
-                {currentQuestion.question}
-              </h1>
+              <div className="text-xl font-semibold leading-relaxed text-slate-900 sm:text-2xl sm:leading-relaxed">
+                <RichContent
+                  html={currentQuestion.questionHtml}
+                  fallbackText={currentQuestion.question}
+                  variant="stem"
+                />
+              </div>
               {isMultiResponseQuestion && (
                 <p className="mt-2.5 text-sm italic font-medium text-sky-800 sm:text-base">
                   Pilihan ganda kompleks — pilih semua jawaban yang benar.
@@ -515,7 +522,11 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
                               <span className="font-bold text-slate-900">
                                 {stmt.label}.
                               </span>{' '}
-                              {stmt.text}
+                              <RichContent
+                                html={stmt.textHtml}
+                                fallbackText={stmt.text}
+                                variant="inline"
+                              />
                             </td>
                             {(['Benar', 'Salah'] as const).map((choice) => {
                               const isChecked = rowChoice === choice;
@@ -618,7 +629,11 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
                           }`}
                         >
                           <span className="font-bold">{letter}.</span>{' '}
-                          {optionText}
+                          <RichContent
+                            html={currentQuestion.optionsHtml?.[idx]}
+                            fallbackText={optionText}
+                            variant="inline"
+                          />
                         </span>
 
                         {isChecked && (
@@ -679,7 +694,11 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
                             : 'font-medium text-slate-800'
                         }`}
                       >
-                        {optionText}
+                        <RichContent
+                          html={currentQuestion.optionsHtml?.[idx]}
+                          fallbackText={optionText}
+                          variant="inline"
+                        />
                       </span>
 
                       {isSelected && (

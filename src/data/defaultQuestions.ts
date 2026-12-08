@@ -163,7 +163,9 @@ export const DEFAULT_QUESTIONS: CbtQuestion[] = [
     id: 'q-mat-17',
     subject: 'Matematika',
     question:
-      'Perhatikan data jumlah buku yang dipinjam dari perpustakaan selama lima hari:\n• Senin: 24 buku\n• Selasa: 32 buku\n• Rabu: 28 buku\n• Kamis: 36 buku\n• Jumat: 20 buku\n\nHari dengan jumlah peminjaman terbanyak adalah ....',
+      'Gunakan tabel berikut untuk menjawab soal. Tabel menunjukkan jumlah buku yang dipinjam dari perpustakaan selama lima hari.\nSenin: 24 | Selasa: 32 | Rabu: 28 | Kamis: 36 | Jumat: 20\n\nHari dengan jumlah peminjaman terbanyak adalah ....',
+    questionHtml:
+      '<p>Gunakan tabel berikut untuk menjawab soal. Tabel menunjukkan jumlah buku yang dipinjam dari perpustakaan selama lima hari.</p><table><thead><tr><th>Hari</th><th>Jumlah buku</th></tr></thead><tbody><tr><td>Senin</td><td>24</td></tr><tr><td>Selasa</td><td>32</td></tr><tr><td>Rabu</td><td>28</td></tr><tr><td>Kamis</td><td>36</td></tr><tr><td>Jumat</td><td>20</td></tr></tbody></table><p><strong>Hari dengan jumlah peminjaman terbanyak adalah ....</strong></p>',
     options: ['Senin', 'Selasa', 'Kamis', 'Jumat'],
     correctAnswer: 'C',
   },
@@ -171,7 +173,9 @@ export const DEFAULT_QUESTIONS: CbtQuestion[] = [
     id: 'q-mat-18',
     subject: 'Matematika',
     question:
-      'Perhatikan data jumlah buku yang dipinjam dari perpustakaan selama lima hari:\n• Senin: 24 buku\n• Selasa: 32 buku\n• Rabu: 28 buku\n• Kamis: 36 buku\n• Jumat: 20 buku\n\nSelisih jumlah buku yang dipinjam pada Selasa dan Jumat adalah ....',
+      'Gunakan tabel berikut untuk menjawab soal. Tabel menunjukkan jumlah buku yang dipinjam dari perpustakaan selama lima hari.\nSenin: 24 | Selasa: 32 | Rabu: 28 | Kamis: 36 | Jumat: 20\n\nSelisih jumlah buku yang dipinjam pada Selasa dan Jumat adalah ....',
+    questionHtml:
+      '<p>Gunakan tabel berikut untuk menjawab soal. Tabel menunjukkan jumlah buku yang dipinjam dari perpustakaan selama lima hari.</p><table><thead><tr><th>Hari</th><th>Jumlah buku</th></tr></thead><tbody><tr><td>Senin</td><td>24</td></tr><tr><td>Selasa</td><td>32</td></tr><tr><td>Rabu</td><td>28</td></tr><tr><td>Kamis</td><td>36</td></tr><tr><td>Jumat</td><td>20</td></tr></tbody></table><p><strong>Selisih jumlah buku yang dipinjam pada Selasa dan Jumat adalah ....</strong></p>',
     options: ['8 buku', '12 buku', '16 buku', '52 buku'],
     correctAnswer: 'B',
   },
@@ -180,7 +184,9 @@ export const DEFAULT_QUESTIONS: CbtQuestion[] = [
     subject: 'Matematika',
     questionType: 'multiple_response',
     question:
-      'Perhatikan data jumlah buku yang dipinjam dari perpustakaan selama lima hari:\n• Senin: 24 buku\n• Selasa: 32 buku\n• Rabu: 28 buku\n• Kamis: 36 buku\n• Jumat: 20 buku\n\nPernyataan yang sesuai dengan data adalah ....',
+      'Gunakan tabel berikut untuk menjawab soal. Tabel menunjukkan jumlah buku yang dipinjam dari perpustakaan selama lima hari.\nSenin: 24 | Selasa: 32 | Rabu: 28 | Kamis: 36 | Jumat: 20\n\nPernyataan yang sesuai dengan data adalah ....',
+    questionHtml:
+      '<p>Gunakan tabel berikut untuk menjawab soal. Tabel menunjukkan jumlah buku yang dipinjam dari perpustakaan selama lima hari.</p><table><thead><tr><th>Hari</th><th>Jumlah buku</th></tr></thead><tbody><tr><td>Senin</td><td>24</td></tr><tr><td>Selasa</td><td>32</td></tr><tr><td>Rabu</td><td>28</td></tr><tr><td>Kamis</td><td>36</td></tr><tr><td>Jumat</td><td>20</td></tr></tbody></table><p><strong>Pernyataan yang sesuai dengan data adalah ....</strong></p>',
     options: [
       'Total peminjaman selama lima hari adalah 140 buku.',
       'Peminjaman pada Rabu lebih banyak daripada Selasa.',

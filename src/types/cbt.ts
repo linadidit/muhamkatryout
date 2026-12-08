@@ -14,14 +14,17 @@ export type TrueFalseValue = 'Benar' | 'Salah';
 export interface TrueFalseStatement {
   label: string;
   text: string;
+  textHtml?: string;
   correctAnswer: TrueFalseValue;
 }
 
 export interface CbtQuestion {
   id: string;
   question: string;
+  questionHtml?: string;
   questionType?: QuestionType;
   options: [string, string, string, string];
+  optionsHtml?: [string, string, string, string];
   correctAnswer: OptionLetter;
   correctAnswers?: OptionLetter[];
   statements?: TrueFalseStatement[];
@@ -84,9 +87,11 @@ export interface StudentSession {
 export interface ExamReviewItem {
   questionId: string;
   question: string;
+  questionHtml?: string;
   questionType?: QuestionType;
   subject: string;
   options: [string, string, string, string];
+  optionsHtml?: [string, string, string, string];
   selectedAnswer?: OptionLetter;
   selectedAnswers?: OptionLetter[];
   correctAnswer: OptionLetter;

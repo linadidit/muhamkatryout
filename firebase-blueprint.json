@@ -21,6 +21,12 @@
           "minLength": 1,
           "maxLength": 2000
         },
+        "questionHtml": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000,
+          "description": "Konten HTML aman dari dokumen Word (tabel, gambar, pemformatan teks)."
+        },
         "questionType": {
           "type": "string",
           "enum": ["multiple_choice", "multiple_response", "true_false_table"]
@@ -28,6 +34,10 @@
         "options": {
           "type": "array",
           "description": "Empat pilihan jawaban A, B, C, D."
+        },
+        "optionsHtml": {
+          "type": "array",
+          "description": "Empat pilihan jawaban terformat HTML aman (opsional)."
         },
         "correctAnswer": {
           "type": "string",

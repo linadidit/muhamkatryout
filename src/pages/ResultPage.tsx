@@ -267,7 +267,18 @@ export function ResultPage({ onNavigate }: ResultPageProps) {
                         )}
                       </span>
                     </div>
-                    <div className="mt-1.5 text-sm font-semibold text-slate-900 sm:text-base">
+                    <div
+                      className={`mt-1.5 text-sm leading-relaxed sm:text-base ${
+                        ((item.questionHtml?.match(/<p\b/gi)?.length ?? 0) > 1) ||
+                        /<(?:table|ul|ol|blockquote)\b/i.test(
+                          item.questionHtml || ''
+                        ) ||
+                        item.question.includes('\n') ||
+                        item.question.length > 220
+                          ? 'font-normal text-slate-800'
+                          : 'font-semibold text-slate-900'
+                      }`}
+                    >
                       <RichContent
                         html={item.questionHtml}
                         fallbackText={item.question}

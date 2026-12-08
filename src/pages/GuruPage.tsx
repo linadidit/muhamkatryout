@@ -1456,7 +1456,18 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                           </div>
                         </div>
 
-                        <div className="mt-2.5 text-base font-semibold leading-relaxed text-slate-900">
+                        <div
+                          className={`mt-2.5 leading-relaxed ${
+                            ((q.questionHtml?.match(/<p\b/gi)?.length ?? 0) > 1) ||
+                            /<(?:table|ul|ol|blockquote)\b/i.test(
+                              q.questionHtml || ''
+                            ) ||
+                            q.question.includes('\n') ||
+                            q.question.length > 220
+                              ? 'text-sm font-normal text-slate-800 sm:text-base'
+                              : 'text-base font-semibold text-slate-900'
+                          }`}
+                        >
                           <RichContent
                             html={q.questionHtml}
                             fallbackText={q.question}

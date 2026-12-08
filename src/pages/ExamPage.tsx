@@ -478,13 +478,31 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
 
             {/* Question Stem */}
             <div className="mt-6">
-              <div className="text-xl font-semibold leading-relaxed text-slate-900 sm:text-2xl sm:leading-relaxed">
-                <RichContent
-                  html={currentQuestion.questionHtml}
-                  fallbackText={currentQuestion.question}
-                  variant="stem"
-                />
-              </div>
+              {(() => {
+                const isRichPassageStem =
+                  ((currentQuestion.questionHtml?.match(/<p\b/gi)?.length ?? 0) > 1) ||
+                  /<(?:table|ul|ol|blockquote)\b/i.test(
+                    currentQuestion.questionHtml || ''
+                  ) ||
+                  currentQuestion.question.includes('\n') ||
+                  currentQuestion.question.length > 220;
+
+                return (
+                  <div
+                    className={
+                      isRichPassageStem
+                        ? 'text-base font-normal leading-relaxed text-slate-800 sm:text-lg sm:leading-relaxed'
+                        : 'text-xl font-semibold leading-relaxed text-slate-900 sm:text-2xl sm:leading-relaxed'
+                    }
+                  >
+                    <RichContent
+                      html={currentQuestion.questionHtml}
+                      fallbackText={currentQuestion.question}
+                      variant="stem"
+                    />
+                  </div>
+                );
+              })()}
               {isMultiResponseQuestion && (
                 <p className="mt-2.5 text-sm italic font-medium text-sky-800 sm:text-base">
                   Pilihan ganda kompleks — pilih semua jawaban yang benar.

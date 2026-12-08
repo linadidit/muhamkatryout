@@ -503,7 +503,18 @@ export function WordImportModal({
                         )}
                       </div>
 
-                      <div className="mt-2 font-semibold text-slate-900">
+                      <div
+                        className={`mt-2 leading-relaxed ${
+                          ((q.questionHtml?.match(/<p\b/gi)?.length ?? 0) > 1) ||
+                          /<(?:table|ul|ol|blockquote)\b/i.test(
+                            q.questionHtml || ''
+                          ) ||
+                          q.question.includes('\n') ||
+                          q.question.length > 220
+                            ? 'font-normal text-slate-800'
+                            : 'font-semibold text-slate-900'
+                        }`}
+                      >
                         <RichContent
                           html={q.questionHtml}
                           fallbackText={q.question}

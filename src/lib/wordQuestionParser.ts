@@ -408,7 +408,8 @@ function extractDocumentBlocks(body: HTMLElement): DocBlock[] {
         listDepth > 0 ||
         listType === 'A' ||
         listType === 'a' ||
-        (listItems.length === 4 &&
+        (tag === 'ol' &&
+          listItems.length === 4 &&
           listItems.every((li) => !li.querySelector('ol, ul, table')));
 
       // Preserve simple bulleted lists inside stimulus/stem when items aren't options or numbered questions
@@ -613,20 +614,24 @@ function isFrontMatterTable(rows: HtmlTableCell[][]): boolean {
 }
 
 function detectTargetQuestionNumbers(text: string): number[] | null {
-  const lower = text.toLowerCase();
+  const trimmed = text.trim();
+  // Do not mistake an actual numbered question (e.g. "1. Berdasarkan teks nomor 2...") for a stimulus header
+  if (/^\d+\s*[.):]\s+/.test(trimmed)) return null;
+
+  const lower = trimmed.toLowerCase();
   const hasCue =
-    /^(?:informasi|bacaan|teks|wacana|tabel|gambar|data|stimulus|perhatikan|gunakan|bacalah|amati)\b/i.test(
+    /^(?:informasi|bacaan|teks|wacana|cerita|kutipan|puisi|pantun|dialog|surat|tabel|gambar|grafik|infografis|data|stimulus|perhatikan|gunakan|bacalah|amati|simaklah)\b/i.test(
       lower
     ) ||
-    /(?:untuk\s+(?:menjawab\s+)?(?:soal\s+)?(?:nomor|no\.?)|untuk\s+nomor|soal\s+nomor)\s*\d+/i.test(
+    /(?:untuk\s+(?:menjawab\s+)?(?:soal\s+|pertanyaan\s+)?(?:nomor|no\.?)|menjawab\s+(?:soal\s+|pertanyaan\s+)?(?:nomor|no\.?)|untuk\s+nomor|soal\s+nomor|pertanyaan\s+nomor)\s*\d+/i.test(
       lower
     );
 
   if (!hasCue) return null;
 
-  // Match range: "nomor 17–19", "soal 1 s.d. 3", "nomor 4 sampai 6"
-  const rangeMatch = text.match(
-    /(?:nomor|no\.?|soal)\s*(\d+)\s*(?:-|–|—|s\.?d\.?|sampai|hingga)\s*(\d+)/i
+  // Match range: "nomor 1–5", "soal 1 s.d. 3", "nomor 4 sampai dengan 6", "nomor 1 s/d 5"
+  const rangeMatch = trimmed.match(
+    /(?:nomor|no\.?|soal|pertanyaan)\s*(\d+)\s*(?:-|–|—|s\s*[./]\s*d\.?|sampai(?:\s+dengan)?|hingga)\s*(?:(?:nomor|no\.?)\s*)?(\d+)/i
   );
   if (rangeMatch) {
     const start = Number(rangeMatch[1]);
@@ -639,8 +644,8 @@ function detectTargetQuestionNumbers(text: string): number[] | null {
   }
 
   // Match list: "nomor 17, 18, dan 19" or "nomor 4 dan 5"
-  const listMatch = text.match(
-    /(?:nomor|no\.?|soal)\s*((?:\d+(?:\s*(?:,|dan|&)\s*\d+)+))/i
+  const listMatch = trimmed.match(
+    /(?:nomor|no\.?|soal|pertanyaan)\s*((?:\d+(?:\s*(?:,|dan|&)\s*\d+)+))/i
   );
   if (listMatch) {
     const nums = Array.from(listMatch[1].matchAll(/\d+/g))
@@ -650,7 +655,7 @@ function detectTargetQuestionNumbers(text: string): number[] | null {
   }
 
   // Match single: "Informasi untuk nomor 16:"
-  const singleMatch = text.match(/(?:nomor|no\.?|soal)\s*(\d+)/i);
+  const singleMatch = trimmed.match(/(?:nomor|no\.?|soal|pertanyaan)\s*(\d+)/i);
   if (singleMatch) {
     const n = Number(singleMatch[1]);
     if (n > 0 && n <= 500) return [n];
@@ -711,6 +716,41 @@ function isBoldHeadingDivider(block: DocBlock, line: string): boolean {
     !/^\d+[.)]/.test(line) &&
     !/[?….]|\.{3,}/.test(line)
   );
+}
+
+function isPassageStarterLine(line: string): boolean {
+  return /^(?:teks|bacaan|wacana|cerita|artikel|kutipan|puisi|pantun|dialog|surat|tabel|gambar|grafik|infografis|stimulus)\b/i.test(
+    line
+  );
+}
+
+function isSingleTopicDividerBlock(block: DocBlock): boolean {
+  if (block.kind !== 'line') return false;
+  const line = block.text.replace(/\u00a0/g, ' ').trim();
+  if (!line || /<img\b/i.test(block.html)) return false;
+  if (isPassageStarterLine(line)) return false;
+  return isBoldHeadingDivider(block, line) && line.length <= 45;
+}
+
+function isTopCoverMetadataLine(line: string): boolean {
+  if (
+    /^(?:alokasi\s*waktu|waktu|durasi|jumlah\s*soal|bentuk\s*soal|tahun\s*(?:ajaran|pelajaran)|kurikulum|fase|jenjang|penyusun|hari\/tanggal)\s*[:=-]/i.test(
+      line
+    )
+  ) {
+    return true;
+  }
+  if (
+    !isPassageStarterLine(line) &&
+    /^(?:latihan|prediksi|tryout|try\s*out|asesmen|ujian|evaluasi|paket\s*\d+)\b/i.test(
+      line
+    ) &&
+    line.length <= 90 &&
+    !/[?….]|\.{3,}/.test(line)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isNoiseOrScratchLine(line: string): boolean {
@@ -891,7 +931,7 @@ export async function parseQuestionsFromWordFile(
 
   const rangedStimuli: StimulusGroup[] = [];
   let activeStimulusGroup: StimulusGroup | null = null;
-  let unassignedStimulusBlocks: DocBlock[] = [];
+  let pendingPassageBlocks: DocBlock[] = [];
 
   let currentSubject = resolvedFallbackSubject;
   let hasExplicitSubjectTags = false;
@@ -936,8 +976,11 @@ export async function parseQuestionsFromWordFile(
       }
 
       if (drafts.length === 0 && !current && isFrontMatterTable(block.rows)) {
+        pendingPassageBlocks = [];
         continue;
       }
+
+      inPetunjukSection = false;
 
       const tfMeta = isTrueFalseTable(block.rows);
       if (tfMeta && current) {
@@ -983,9 +1026,7 @@ export async function parseQuestionsFromWordFile(
           ) {
             stmtItem.textHtml = cleanHtml;
           }
-          // Store a temporary attribute in statements if neither mark existed
           if (!hasBenarMark && !hasSalahMark) {
-            // Will check answerKeyTfMap later; track via symbol/flag below
             (stmtItem as TrueFalseStatement & { _unmarked?: boolean })._unmarked = true;
           }
           extractedStatements.push(stmtItem);
@@ -1003,9 +1044,9 @@ export async function parseQuestionsFromWordFile(
       } else if (current && Object.keys(current.options).length === 0) {
         current.questionBlocks.push(block);
       } else {
-        // Appeared after previous question finished (before next question)
+        // Appeared before Question 1 or after previous question finished
         pushCurrent();
-        unassignedStimulusBlocks.push(block);
+        pendingPassageBlocks.push(block);
       }
       continue;
     }
@@ -1034,6 +1075,13 @@ export async function parseQuestionsFromWordFile(
     );
     if (subjectMatch) {
       inPetunjukSection = false;
+      if (
+        drafts.length === 0 &&
+        !current &&
+        pendingPassageBlocks.every(isSingleTopicDividerBlock)
+      ) {
+        pendingPassageBlocks = [];
+      }
       const explicitSub = subjectMatch[1].trim().slice(0, 80);
       if (explicitSub) {
         currentSubject = explicitSub;
@@ -1046,8 +1094,17 @@ export async function parseQuestionsFromWordFile(
     if (/^petunjuk\s*(?:pengerjaan|umum|ujian)?\s*[:=-]?$/i.test(line)) {
       if (drafts.length === 0 && !current) {
         inPetunjukSection = true;
+        pendingPassageBlocks = [];
         continue;
       }
+    }
+    if (
+      drafts.length === 0 &&
+      !current &&
+      /^petunjuk\s*(?:pengerjaan|umum|ujian)?\s*[:=-]\s*(.+)$/i.test(line) &&
+      !detectTargetQuestionNumbers(line)
+    ) {
+      continue;
     }
 
     // Detect Answer Key & Discussion section at bottom
@@ -1060,6 +1117,7 @@ export async function parseQuestionsFromWordFile(
       inAnswerKeySection = true;
       inPetunjukSection = false;
       activeStimulusGroup = null;
+      pendingPassageBlocks = [];
       pendingKeyNum = null;
       continue;
     }
@@ -1139,15 +1197,61 @@ export async function parseQuestionsFromWordFile(
       continue;
     }
 
-    // Check if this line introduces a shared stimulus for specific question number(s)
-    // e.g., "Informasi untuk nomor 16: ...", "Gunakan tabel berikut untuk menjawab soal nomor 17–19."
+    // If still inside top-of-doc Petunjuk Pengerjaan, exit cleanly once a passage, stimulus cue, or question appears
+    const qStartProbe = line.match(
+      /^(?:(?:soal|no\.?)\s*)?(\d+)\s*[.):-]\s*(.+)$/i
+    );
     const stimulusTargets = detectTargetQuestionNumbers(line);
+    if (inPetunjukSection) {
+      const isInstructionItem =
+        Boolean(qStartProbe) &&
+        Number(qStartProbe?.[1]) <= 10 &&
+        !/[?….]|\.{3,}/.test(qStartProbe?.[2] || '');
+
+      if (isInstructionItem) {
+        continue;
+      }
+
+      const startsPassageOrExam =
+        Boolean(qStartProbe) ||
+        Boolean(stimulusTargets) ||
+        isPassageStarterLine(line) ||
+        isBoldHeadingDivider(block, line) ||
+        hasImg ||
+        line.length > 90;
+
+      if (!startsPassageOrExam) {
+        continue;
+      }
+      inPetunjukSection = false;
+    }
+
+    // Skip cover titles / exam header metadata right at the very top before any passage or question
+    if (
+      drafts.length === 0 &&
+      !current &&
+      !activeStimulusGroup &&
+      pendingPassageBlocks.length === 0 &&
+      !stimulusTargets &&
+      !qStartProbe &&
+      isTopCoverMetadataLine(line)
+    ) {
+      continue;
+    }
+
+    // Check if this line introduces or concludes a shared stimulus for specific question number(s)
+    // e.g., "Bacalah kembali teks ini untuk menjawab soal nomor 1–5." (bottom cue)
+    // or "Gunakan tabel berikut untuk menjawab soal nomor 17–19." (top cue)
     if (stimulusTargets && stimulusTargets.length > 0) {
       pushCurrent();
-      inPetunjukSection = false;
+      const carriedBlocks = pendingPassageBlocks.filter(
+        (b, idx, arr) =>
+          !(idx === 0 && arr.length > 1 && isSingleTopicDividerBlock(b))
+      );
+      pendingPassageBlocks = [];
       activeStimulusGroup = {
         targets: new Set(stimulusTargets),
-        blocks: [block],
+        blocks: [...carriedBlocks, block],
       };
       rangedStimuli.push(activeStimulusGroup);
       continue;
@@ -1260,23 +1364,9 @@ export async function parseQuestionsFromWordFile(
     }
 
     // Detect new question start: "1. ...", "1) ...", "Soal 1: ...", "No. 1 ..."
-    const qStartMatch = line.match(
-      /^(?:(?:soal|no\.?)\s*)?(\d+)\s*[.):-]\s*(.+)$/i
-    );
-    if (qStartMatch) {
-      const qNum = Number(qStartMatch[1]);
-      const bodyText = qStartMatch[2].trim();
+    if (qStartProbe) {
+      const bodyText = qStartProbe[2].trim();
 
-      // If we're still in top cover "Petunjuk pengerjaan" and line doesn't look like a question stem
-      if (
-        inPetunjukSection &&
-        !/[?….]|\.{3,}/.test(bodyText) &&
-        qNum <= 10
-      ) {
-        continue;
-      }
-
-      inPetunjukSection = false;
       activeStimulusGroup = null;
       pushCurrent();
 
@@ -1286,9 +1376,14 @@ export async function parseQuestionsFromWordFile(
       );
 
       const initialBlocks: DocBlock[] = [];
-      if (unassignedStimulusBlocks.length > 0) {
-        initialBlocks.push(...unassignedStimulusBlocks);
-        unassignedStimulusBlocks = [];
+      if (pendingPassageBlocks.length > 0) {
+        const isOnlyTopicDivider =
+          pendingPassageBlocks.length === 1 &&
+          isSingleTopicDividerBlock(pendingPassageBlocks[0]);
+        if (!isOnlyTopicDivider) {
+          initialBlocks.push(...pendingPassageBlocks);
+        }
+        pendingPassageBlocks = [];
       }
       initialBlocks.push({
         kind: 'line',
@@ -1298,7 +1393,7 @@ export async function parseQuestionsFromWordFile(
       });
 
       current = {
-        numberLabel: qStartMatch[1],
+        numberLabel: qStartProbe[1],
         subject: currentSubject,
         isComplex: false,
         isTrueFalse: false,
@@ -1311,11 +1406,8 @@ export async function parseQuestionsFromWordFile(
       continue;
     }
 
-    // Non-numbered text line
+    // Non-numbered text or image line
     if (activeStimulusGroup) {
-      if (isBoldHeadingDivider(block, line)) {
-        continue;
-      }
       activeStimulusGroup.blocks.push(block);
       continue;
     }
@@ -1324,16 +1416,21 @@ export async function parseQuestionsFromWordFile(
       const hasCompleteOptions = Object.keys(current.options).length === 4;
       const hasCompleteTfTable =
         current.isTrueFalse && current.statements.length > 0;
+      const looksLikeNewPassageBoundary =
+        hasImg ||
+        isPassageStarterLine(line) ||
+        isBoldHeadingDivider(block, line) ||
+        /^h[1-4]$/.test(block.tag) ||
+        (hasCompleteOptions &&
+          (line.length > 160 || /[.!?]\s+[A-Z]/.test(line)));
 
       if (
-        (hasCompleteTfTable || (hasCompleteOptions && lastOptionLetter === null)) ||
-        ((hasCompleteOptions || hasCompleteTfTable) &&
-          isBoldHeadingDivider(block, line))
+        hasCompleteTfTable ||
+        (hasCompleteOptions &&
+          (lastOptionLetter === null || looksLikeNewPassageBoundary))
       ) {
         pushCurrent();
-        if (!isBoldHeadingDivider(block, line) && hasImg) {
-          unassignedStimulusBlocks.push(block);
-        }
+        pendingPassageBlocks.push(block);
         continue;
       }
 
@@ -1346,9 +1443,9 @@ export async function parseQuestionsFromWordFile(
       } else {
         current.questionBlocks.push(block);
       }
-    } else if (hasImg) {
-      // Standalone image right before next question
-      unassignedStimulusBlocks.push(block);
+    } else {
+      // Unattached reading passage, heading, or image before Question 1 or between question groups
+      pendingPassageBlocks.push(block);
     }
   }
 

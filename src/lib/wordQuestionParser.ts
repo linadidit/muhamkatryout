@@ -404,12 +404,18 @@ function extractDocumentBlocks(body: HTMLElement): DocBlock[] {
       ) as HTMLElement[];
       const listType = el.getAttribute('type') || '';
 
+      const prevBlock = blocks[blocks.length - 1];
+      const prevIsNumberedStem =
+        prevBlock?.kind === 'line' &&
+        /^(?:(?:soal|no\.?)\s*)?\d+\s*[.):-]\s*/i.test(prevBlock.text);
+
       const isOptionList =
         listDepth > 0 ||
         listType === 'A' ||
         listType === 'a' ||
         (tag === 'ol' &&
           listItems.length === 4 &&
+          prevIsNumberedStem &&
           listItems.every((li) => !li.querySelector('ol, ul, table')));
 
       // Preserve simple bulleted lists inside stimulus/stem when items aren't options or numbered questions
@@ -714,7 +720,7 @@ function isBoldHeadingDivider(block: DocBlock, line: string): boolean {
     isWrappedInStrong &&
     line.length <= 60 &&
     !/^\d+[.)]/.test(line) &&
-    !/[?….]|\.{3,}/.test(line)
+    !/[?…]|\.{3,}/.test(line)
   );
 }
 
@@ -746,7 +752,7 @@ function isTopCoverMetadataLine(line: string): boolean {
       line
     ) &&
     line.length <= 90 &&
-    !/[?….]|\.{3,}/.test(line)
+    !/[?…]|\.{3,}/.test(line)
   ) {
     return true;
   }
@@ -1090,20 +1096,28 @@ export async function parseQuestionsFromWordFile(
       continue;
     }
 
-    // Detect Petunjuk pengerjaan section at top of exam doc
-    if (/^petunjuk\s*(?:pengerjaan|umum|ujian)?\s*[:=-]?$/i.test(line)) {
-      if (drafts.length === 0 && !current) {
-        inPetunjukSection = true;
-        pendingPassageBlocks = [];
-        continue;
-      }
+    // Detect Petunjuk pengerjaan / aturan ujian section at top of exam doc
+    if (
+      drafts.length === 0 &&
+      !current &&
+      line.length <= 70 &&
+      !detectTargetQuestionNumbers(line) &&
+      /^(?:petunjuk|aturan|tata\s+cara)(?:\s+[a-z]+){0,4}\s*[:=-]?$/i.test(line)
+    ) {
+      inPetunjukSection = true;
+      pendingPassageBlocks = [];
+      continue;
     }
     if (
       drafts.length === 0 &&
       !current &&
-      /^petunjuk\s*(?:pengerjaan|umum|ujian)?\s*[:=-]\s*(.+)$/i.test(line) &&
+      /^(?:petunjuk|aturan|tata\s+cara)(?:\s+[a-z]+){0,3}\s*[:=-]\s*(.+)$/i.test(
+        line
+      ) &&
       !detectTargetQuestionNumbers(line)
     ) {
+      inPetunjukSection = true;
+      pendingPassageBlocks = [];
       continue;
     }
 
@@ -1205,8 +1219,8 @@ export async function parseQuestionsFromWordFile(
     if (inPetunjukSection) {
       const isInstructionItem =
         Boolean(qStartProbe) &&
-        Number(qStartProbe?.[1]) <= 10 &&
-        !/[?….]|\.{3,}/.test(qStartProbe?.[2] || '');
+        Number(qStartProbe?.[1]) <= 15 &&
+        !/[?…]|\.{3,}/.test(qStartProbe?.[2] || '');
 
       if (isInstructionItem) {
         continue;
@@ -1218,7 +1232,7 @@ export async function parseQuestionsFromWordFile(
         isPassageStarterLine(line) ||
         isBoldHeadingDivider(block, line) ||
         hasImg ||
-        line.length > 90;
+        line.length > 180;
 
       if (!startsPassageOrExam) {
         continue;
@@ -1413,6 +1427,31 @@ export async function parseQuestionsFromWordFile(
     }
 
     if (current) {
+      const hasNoOptionsYet =
+        Object.keys(current.options).length === 0 &&
+        !current.isTrueFalse &&
+        current.statements.length === 0;
+
+      // Safety guard: if an unlabelled top-of-doc numbered instruction line had 0 options and a passage title starts right after it,
+      // do not let the stray instruction line swallow the reading passage.
+      if (
+        drafts.length === 0 &&
+        hasNoOptionsYet &&
+        current.questionBlocks.length === 1 &&
+        isPassageStarterLine(line)
+      ) {
+        const firstText =
+          current.questionBlocks[0].kind === 'line'
+            ? current.questionBlocks[0].text
+            : '';
+        if (!/[?…]|\.{3,}/.test(firstText) && firstText.length <= 160) {
+          current = null;
+          lastOptionLetter = null;
+          pendingPassageBlocks.push(block);
+          continue;
+        }
+      }
+
       const hasCompleteOptions = Object.keys(current.options).length === 4;
       const hasCompleteTfTable =
         current.isTrueFalse && current.statements.length > 0;

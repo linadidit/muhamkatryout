@@ -146,6 +146,8 @@ export function ResultPage({ onNavigate }: ResultPageProps) {
               {result.studentName}
             </p>
             <p className="mt-0.5 text-sm text-slate-600">
+              <span>{result.level || 'SD/MI'}</span>
+              <span aria-hidden="true"> · </span>
               <span>{result.schoolName}</span>
               {result.subject && (
                 <>

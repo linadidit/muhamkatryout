@@ -10,8 +10,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  EDUCATION_LEVELS,
   OPTION_LETTERS,
   type CbtQuestion,
+  type EducationLevel,
   type OptionLetter,
   type TrueFalseValue,
 } from '../types/cbt';
@@ -23,20 +25,24 @@ import { RichContent } from './RichContent';
 
 interface WordImportModalProps {
   isOpen: boolean;
+  defaultLevel?: EducationLevel;
   defaultSubjectSuggestions: string[];
   onClose: () => void;
   onImport: (
     questions: CbtQuestion[],
-    replaceExisting: boolean
+    replaceExisting: boolean,
+    targetLevel: EducationLevel
   ) => Promise<void>;
 }
 
 export function WordImportModal({
   isOpen,
+  defaultLevel = 'SD/MI',
   defaultSubjectSuggestions,
   onClose,
   onImport,
 }: WordImportModalProps) {
+  const [targetLevel, setTargetLevel] = useState<EducationLevel>(defaultLevel);
   const [subjectInput, setSubjectInput] = useState('');
   const [overrideAllSubjects, setOverrideAllSubjects] = useState(true);
   const [hasExplicitTags, setHasExplicitTags] = useState(false);
@@ -55,6 +61,7 @@ export function WordImportModal({
 
   useEffect(() => {
     if (isOpen) {
+      setTargetLevel(defaultLevel);
       setSubjectInput('');
       setOverrideAllSubjects(true);
       setHasExplicitTags(false);
@@ -67,7 +74,7 @@ export function WordImportModal({
       setError('');
       setReplaceExisting(false);
     }
-  }, [isOpen]);
+  }, [isOpen, defaultLevel]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -87,6 +94,7 @@ export function WordImportModal({
       : q.subject.trim() || trimmedSubjectInput;
     return {
       ...q,
+      level: targetLevel,
       subject: resolvedSubject,
     };
   });
@@ -115,7 +123,8 @@ export function WordImportModal({
     try {
       const result = await parseQuestionsFromWordFile(
         file,
-        subjectInput.trim()
+        subjectInput.trim(),
+        targetLevel
       );
       setRawParsedQuestions(result.questions);
       setMissingKeyIds(new Set(result.missingKeyQuestionIds));
@@ -126,6 +135,10 @@ export function WordImportModal({
         setOverrideAllSubjects(false);
       } else {
         setOverrideAllSubjects(true);
+      }
+
+      if (result.detectedLevel) {
+        setTargetLevel(result.detectedLevel);
       }
 
       if (!subjectInput.trim() && result.detectedSubject) {
@@ -225,7 +238,7 @@ export function WordImportModal({
     setImporting(true);
     setError('');
     try {
-      await onImport(parsedQuestions, replaceExisting);
+      await onImport(parsedQuestions, replaceExisting, targetLevel);
       onClose();
     } catch {
       setError('Gagal mengunggah soal ke sistem. Periksa koneksi internet.');
@@ -297,55 +310,87 @@ export function WordImportModal({
             </button>
           </div>
 
-          {/* Subject & Storage Mode */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="word-default-subject"
-                className="mb-1.5 block text-sm font-semibold text-slate-800"
-              >
-                Mata Pelajaran Soal
-              </label>
-              <input
-                id="word-default-subject"
-                type="text"
-                list="word-subject-list"
-                value={subjectInput}
-                onChange={(e) => {
-                  setSubjectInput(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder="Otomatis dari file, atau ketik misal: IPAS, Bahasa Indonesia"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-              />
-              <datalist id="word-subject-list">
-                {defaultSubjectSuggestions.map((sub) => (
-                  <option key={sub} value={sub} />
-                ))}
-              </datalist>
-              {hasExplicitTags && rawParsedQuestions.length > 0 ? (
-                <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-600">
-                  <input
-                    type="checkbox"
-                    checked={overrideAllSubjects}
-                    onChange={(e) => setOverrideAllSubjects(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-600"
-                  />
-                  <span>Terapkan mata pelajaran ini ke semua soal di file</span>
-                </label>
-              ) : (
+          {/* Level, Subject & Storage Mode */}
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <span className="mb-1.5 block text-sm font-semibold text-slate-800">
+                  Jenjang Ujian
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {EDUCATION_LEVELS.map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setTargetLevel(lvl)}
+                      className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                        targetLevel === lvl
+                          ? 'border-sky-600 bg-sky-50 text-sky-800'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  ))}
+                </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  Anda dapat mengetik atau mengubah nama mata pelajaran sebelum
-                  maupun sesudah memilih file Word.
+                  Terdeteksi otomatis jika naskah menyebut SD/MI atau SMP/MTs,
+                  dan dapat diubah manual kapan saja.
                 </p>
-              )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="word-default-subject"
+                  className="mb-1.5 block text-sm font-semibold text-slate-800"
+                >
+                  Mata Pelajaran Soal
+                </label>
+                <input
+                  id="word-default-subject"
+                  type="text"
+                  list="word-subject-list"
+                  value={subjectInput}
+                  onChange={(e) => {
+                    setSubjectInput(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder={
+                    targetLevel === 'SMP/MTs'
+                      ? 'Otomatis dari file, misal: IPA, IPS, Matematika'
+                      : 'Otomatis dari file, misal: IPAS, Bahasa Indonesia'
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                />
+                <datalist id="word-subject-list">
+                  {defaultSubjectSuggestions.map((sub) => (
+                    <option key={sub} value={sub} />
+                  ))}
+                </datalist>
+                {hasExplicitTags && rawParsedQuestions.length > 0 ? (
+                  <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={overrideAllSubjects}
+                      onChange={(e) => setOverrideAllSubjects(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-600"
+                    />
+                    <span>Terapkan mata pelajaran ini ke semua soal di file</span>
+                  </label>
+                ) : (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Anda dapat mengetik atau mengubah nama mata pelajaran sebelum
+                    maupun sesudah memilih file Word.
+                  </p>
+                )}
+              </div>
             </div>
 
             <div>
               <span className="mb-1.5 block text-sm font-semibold text-slate-800">
                 Mode Penyimpanan
               </span>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
                   onClick={() => setReplaceExisting(false)}
@@ -355,7 +400,7 @@ export function WordImportModal({
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  Tambahkan ke Bank Soal
+                  Tambahkan ke Bank Soal ({targetLevel})
                 </button>
                 <button
                   type="button"
@@ -366,12 +411,13 @@ export function WordImportModal({
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  Ganti Semua Soal Lama
+                  Ganti Semua Soal {targetLevel}
                 </button>
               </div>
               <p className="mt-1 text-xs text-slate-500">
-                Pilih &quot;Ganti Semua Soal Lama&quot; jika ingin mengganti total
-                bank soal dengan file baru ini.
+                Pilih &quot;Ganti Semua Soal {targetLevel}&quot; jika ingin
+                mengganti seluruh soal jenjang {targetLevel} saja (soal jenjang
+                lain tetap aman).
               </p>
             </div>
           </div>
@@ -469,6 +515,8 @@ export function WordImportModal({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-slate-500">
                           <span className="text-sky-700">Soal {idx + 1}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span className="text-slate-700">{targetLevel}</span>
                           <span aria-hidden="true"> · </span>
                           <span
                             className={

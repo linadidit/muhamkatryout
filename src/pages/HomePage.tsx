@@ -13,9 +13,12 @@ import {
 } from 'lucide-react';
 import {
   ALL_SUBJECTS_VALUE,
+  EDUCATION_LEVELS,
+  normalizeEducationLevel,
   type ActiveExamSession,
   type AppRoute,
   type CbtQuestion,
+  type EducationLevel,
   type StudentSession,
 } from '../types/cbt';
 import {
@@ -52,6 +55,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
   );
   const [activeSession, setActiveSession] = useState<StudentSession | null>(null);
 
+  const [selectedLevel, setSelectedLevel] = useState<EducationLevel>('SD/MI');
   const [studentName, setStudentName] = useState('');
   const [schoolName, setSchoolName] = useState('');
   const [selectedSubject, setSelectedSubject] = useState<string>(ALL_SUBJECTS_VALUE);
@@ -93,10 +97,11 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
     const unsubSettings = subscribeExamSettings((settings) => {
       if (!active) return;
-      const nextTitle = settings.appTitle?.trim() || DEFAULT_APP_TITLE;
+      const rawTitle = settings.appTitle?.trim() || DEFAULT_APP_TITLE;
+      const nextTitle =
+        rawTitle === 'Ujian Pintar SD/MI' ? DEFAULT_APP_TITLE : rawTitle;
       setAppTitle(nextTitle);
       setDurationMinutes(settings.durationMinutes);
-      document.title = `${nextTitle} — Aplikasi CBT Online`;
     });
 
     return () => {
@@ -106,16 +111,28 @@ export function HomePage({ onNavigate }: HomePageProps) {
     };
   }, []);
 
+  useEffect(() => {
+    document.title = `${appTitle} (${selectedLevel}) — Aplikasi CBT Online`;
+  }, [appTitle, selectedLevel]);
+
+  const levelQuestions = useMemo(
+    () =>
+      questions.filter(
+        (q) => normalizeEducationLevel(q.level) === selectedLevel
+      ),
+    [questions, selectedLevel]
+  );
+
   const subjectStats = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const q of questions) {
+    for (const q of levelQuestions) {
       counts.set(q.subject, (counts.get(q.subject) ?? 0) + 1);
     }
     return Array.from(counts.entries()).map(([name, count]) => ({
       name,
       count,
     }));
-  }, [questions]);
+  }, [levelQuestions]);
 
   useEffect(() => {
     if (subjectStats.length === 1) {
@@ -129,14 +146,16 @@ export function HomePage({ onNavigate }: HomePageProps) {
   }, [subjectStats, selectedSubject]);
 
   const selectedQuestionsCount = useMemo(() => {
-    if (selectedSubject === ALL_SUBJECTS_VALUE) return questions.length;
-    return questions.filter((q) => q.subject === selectedSubject).length;
-  }, [questions, selectedSubject]);
+    if (selectedSubject === ALL_SUBJECTS_VALUE) return levelQuestions.length;
+    return levelQuestions.filter((q) => q.subject === selectedSubject).length;
+  }, [levelQuestions, selectedSubject]);
 
   const selectedSubjectLabel =
-    selectedSubject === ALL_SUBJECTS_VALUE
-      ? 'Semua Mata Pelajaran'
-      : selectedSubject;
+    levelQuestions.length === 0
+      ? 'Belum Ada Soal'
+      : selectedSubject === ALL_SUBJECTS_VALUE
+        ? 'Semua Mata Pelajaran'
+        : selectedSubject;
 
   const handleOpenGuru = () => {
     if (isGuruUnlocked()) {
@@ -170,8 +189,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
       nextErrors.subject = 'Silakan pilih mata pelajaran terlebih dahulu.';
     }
     if (!loadingSync && selectedQuestionsCount === 0) {
-      nextErrors.general =
-        'Belum ada soal ujian untuk mata pelajaran yang dipilih. Silakan hubungi guru melalui Panel Guru.';
+      nextErrors.general = `Belum ada soal ujian jenjang ${selectedLevel} untuk mata pelajaran yang dipilih. Silakan hubungi guru melalui Panel Guru.`;
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -203,6 +221,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
       const cloudSession: ActiveExamSession = {
         id: sessionId,
+        level: selectedLevel,
         studentName: trimmedName,
         schoolName: trimmedSchool,
         identityKey,
@@ -220,6 +239,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
       const localSession: StudentSession = {
         sessionId,
+        level: selectedLevel,
         studentName: trimmedName,
         schoolName: trimmedSchool,
         identityKey,
@@ -294,7 +314,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
           <section className="flex flex-col justify-between gap-6 lg:col-span-6">
             <div className="space-y-4">
               <p className="text-sm font-semibold text-sky-700">
-                Ujian Berbasis Komputer · Tingkat SD/MI
+                Ujian Berbasis Komputer · Jenjang {selectedLevel}
               </p>
               <h1
                 className="font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-[2.65rem] lg:leading-[1.15]"
@@ -303,9 +323,10 @@ export function HomePage({ onNavigate }: HomePageProps) {
                 Selamat Datang di Ruang Ujian Online Siswa
               </h1>
               <p className="max-w-xl text-base leading-relaxed text-slate-600">
-                Isi nama lengkap, asal sekolah, dan pilih mata pelajaran pada
-                formulir di sebelah kanan. Data ujianmu langsung tersimpan dan
-                terpantau oleh guru secara real-time.
+                Pilih jenjang pendidikan (SD/MI atau SMP/MTs), isi nama lengkap,
+                asal sekolah, dan mata pelajaran pada formulir di sebelah kanan.
+                Data ujianmu langsung tersimpan dan terpantau oleh guru secara
+                real-time.
               </p>
             </div>
 
@@ -369,7 +390,9 @@ export function HomePage({ onNavigate }: HomePageProps) {
                     <span className="font-semibold">
                       {activeSession.studentName}
                     </span>{' '}
-                    ({activeSession.schoolName}) belum menyelesaikan ujian.
+                    ({activeSession.schoolName} ·{' '}
+                    {normalizeEducationLevel(activeSession.level)}) belum
+                    menyelesaikan ujian.
                   </p>
                   <div className="mt-3 flex flex-wrap items-center gap-2.5">
                     <button
@@ -396,7 +419,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   Formulir Data Peserta
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  Lengkapi identitasmu dan pilih mata pelajaran sebelum memulai.
+                  Pilih jenjang sekolah, lengkapi identitasmu, lalu pilih mata pelajaran.
                 </p>
               </div>
 
@@ -409,6 +432,48 @@ export function HomePage({ onNavigate }: HomePageProps) {
                     {errors.general}
                   </div>
                 )}
+
+                <div>
+                  <span className="mb-2 block text-sm font-semibold text-slate-800">
+                    Pilih Jenjang Ujian <span className="text-rose-600">*</span>
+                  </span>
+                  <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Pilih Jenjang Pendidikan">
+                    {EDUCATION_LEVELS.map((lvl) => {
+                      const isActive = selectedLevel === lvl;
+                      const countForLevel = questions.filter(
+                        (q) => normalizeEducationLevel(q.level) === lvl
+                      ).length;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          role="radio"
+                          aria-checked={isActive}
+                          onClick={() => {
+                            setSelectedLevel(lvl);
+                            if (errors.general || errors.subject) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                general: undefined,
+                                subject: undefined,
+                              }));
+                            }
+                          }}
+                          className={`flex min-h-[54px] flex-col items-start justify-center rounded-xl border px-4 py-2.5 text-left transition-all ${
+                            isActive
+                              ? 'border-sky-600 bg-sky-50 text-sky-900 ring-2 ring-sky-600/20'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="text-sm font-bold">{lvl}</span>
+                          <span className="text-xs font-medium text-slate-500">
+                            {loadingSync ? 'Memuat...' : `${countForLevel} Soal tersedia`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 <div>
                   <label
@@ -479,7 +544,11 @@ export function HomePage({ onNavigate }: HomePageProps) {
                           }));
                         }
                       }}
-                      placeholder="Contoh: SDN 01 Harapan Bangsa"
+                      placeholder={
+                        selectedLevel === 'SMP/MTs'
+                          ? 'Contoh: SMPN 01 Harapan Bangsa'
+                          : 'Contoh: SDN 01 Harapan Bangsa'
+                      }
                       className={`w-full rounded-xl border bg-white py-3.5 pr-4 pl-11 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
                         errors.schoolName
                           ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/20'
@@ -499,7 +568,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
                     htmlFor="exam-subject"
                     className="mb-1.5 block text-sm font-semibold text-slate-800"
                   >
-                    Pilih Mata Pelajaran <span className="text-rose-600">*</span>
+                    Pilih Mata Pelajaran ({selectedLevel}){' '}
+                    <span className="text-rose-600">*</span>
                   </label>
                   <div className="relative">
                     <Layers
@@ -526,11 +596,15 @@ export function HomePage({ onNavigate }: HomePageProps) {
                         <option value={ALL_SUBJECTS_VALUE}>
                           Memuat daftar mata pelajaran...
                         </option>
+                      ) : levelQuestions.length === 0 ? (
+                        <option value={ALL_SUBJECTS_VALUE}>
+                          Belum ada soal {selectedLevel} — hubungi guru
+                        </option>
                       ) : (
                         <>
                           {subjectStats.length > 1 && (
                             <option value={ALL_SUBJECTS_VALUE}>
-                              Semua Mata Pelajaran ({questions.length} Soal)
+                              Semua Mata Pelajaran ({levelQuestions.length} Soal)
                             </option>
                           )}
                           {subjectStats.map((sub) => (

@@ -3,6 +3,7 @@ import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import {
   OPTION_LETTERS,
   type CbtQuestion,
+  type EducationLevel,
   type OptionLetter,
   type TrueFalseStatement,
   type TrueFalseValue,
@@ -14,6 +15,7 @@ export interface ParsedWordResult {
   warnings: string[];
   missingKeyQuestionIds: string[];
   detectedSubject?: string;
+  detectedLevel?: EducationLevel;
   hasExplicitSubjectTags: boolean;
 }
 
@@ -851,7 +853,41 @@ const KNOWN_SUBJECT_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\bseni\s+budaya\b|\bsbdp\b|\bseni\s+rupa\b|\bseni\s+musik\b/i, label: 'Seni Budaya' },
   { pattern: /\bpjok\b|\bpendidikan\s+jasmani\b|\bpenjas\b/i, label: 'PJOK' },
   { pattern: /\binformatika\b|\btik\b/i, label: 'Informatika' },
+  { pattern: /\bprakarya\b/i, label: 'Prakarya' },
+  { pattern: /\bbahasa\s+arab\b|\bb\.?\s*arab\b/i, label: 'Bahasa Arab' },
+  { pattern: /\bfikih\b|\bfiqih\b/i, label: 'Fikih' },
+  { pattern: /\bakidah\s+akhlak\b|\baqidah\s+akhlak\b/i, label: 'Akidah Akhlak' },
+  { pattern: /\bsejarah\s+kebudayaan\s+islam\b|\bski\b/i, label: 'SKI' },
 ];
+
+function detectLevelFromTextAndFilename(
+  blocks: DocBlock[],
+  fileName: string
+): EducationLevel | undefined {
+  const topLines = blocks
+    .slice(0, 20)
+    .filter((b): b is Extract<DocBlock, { kind: 'line' }> => b.kind === 'line')
+    .map((b) => b.text)
+    .join(' ');
+  const normalizedFile = fileName.replace(/\.docx$/i, '').replace(/[_-]+/g, ' ');
+  const combined = `${topLines} ${normalizedFile}`;
+
+  if (
+    /\b(?:smp|mts|tsanawiyah|menengah\s+pertama|kelas\s*(?:vii|viii|ix|7|8|9))\b/i.test(
+      combined
+    )
+  ) {
+    return 'SMP/MTs';
+  }
+  if (
+    /\b(?:sd|mi|ibtidaiyah|sekolah\s+dasar|kelas\s*(?:i|ii|iii|iv|v|vi|[1-6]))\b/i.test(
+      combined
+    )
+  ) {
+    return 'SD/MI';
+  }
+  return undefined;
+}
 
 function detectSubjectFromTextAndFilename(
   blocks: DocBlock[],
@@ -883,7 +919,8 @@ function detectSubjectFromTextAndFilename(
 
 export async function parseQuestionsFromWordFile(
   file: File,
-  defaultSubject: string
+  defaultSubject: string,
+  defaultLevel?: EducationLevel
 ): Promise<ParsedWordResult> {
   const arrayBuffer = await file.arrayBuffer();
   const mammothCompat = mammoth as unknown as {
@@ -906,6 +943,9 @@ export async function parseQuestionsFromWordFile(
     blocks,
     file.name
   );
+  const autoDetectedLevel = detectLevelFromTextAndFilename(blocks, file.name);
+  const resolvedLevel: EducationLevel =
+    autoDetectedLevel || defaultLevel || 'SD/MI';
   const resolvedFallbackSubject =
     defaultSubject.trim() || autoDetectedSubject || '';
 
@@ -919,10 +959,11 @@ export async function parseQuestionsFromWordFile(
       bulkTableQuestions.find((q) => q.subject.trim())?.subject ||
       autoDetectedSubject;
     return {
-      questions: bulkTableQuestions,
+      questions: bulkTableQuestions.map((q) => ({ ...q, level: resolvedLevel })),
       warnings: [],
       missingKeyQuestionIds: [],
       detectedSubject: firstDetected || undefined,
+      detectedLevel: autoDetectedLevel,
       hasExplicitSubjectTags: bulkTableQuestions.some((q) =>
         Boolean(q.subject.trim() && q.subject.trim() !== resolvedFallbackSubject)
       ),
@@ -1093,6 +1134,12 @@ export async function parseQuestionsFromWordFile(
         currentSubject = explicitSub;
         hasExplicitSubjectTags = true;
       }
+      continue;
+    }
+
+    // Detect explicit Jenjang / Tingkat header (e.g. "Jenjang: SMP/MTs")
+    const levelMatch = line.match(/^(?:jenjang|tingkat)\s*[:=-]\s*(.+)$/i);
+    if (levelMatch && drafts.length === 0 && !current) {
       continue;
     }
 
@@ -1549,6 +1596,7 @@ export async function parseQuestionsFromWordFile(
 
       const tfQuestion: CbtQuestion = {
         id: qId,
+        level: resolvedLevel,
         subject: draft.subject.slice(0, 80),
         question: (qText || 'Tentukan benar atau salah setiap pernyataan.').slice(
           0,
@@ -1605,6 +1653,7 @@ export async function parseQuestionsFromWordFile(
 
     const baseQuestion: CbtQuestion = {
       id: qId,
+      level: resolvedLevel,
       subject: draft.subject.slice(0, 80),
       question: qText.slice(0, 2000),
       questionType: isComplex ? 'multiple_response' : 'multiple_choice',
@@ -1643,6 +1692,7 @@ export async function parseQuestionsFromWordFile(
     warnings,
     missingKeyQuestionIds,
     detectedSubject: finalDetectedSubject,
+    detectedLevel: autoDetectedLevel,
     hasExplicitSubjectTags,
   };
 }

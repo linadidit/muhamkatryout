@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import writeXlsxFile from 'write-excel-file/browser';
 import { DEFAULT_QUESTIONS } from '../data/defaultQuestions';
 import type {
   CbtQuestion,
@@ -18,7 +18,6 @@ export const STORAGE_KEYS = {
 } as const;
 
 export const DEFAULT_EXAM_DURATION_MINUTES = 30;
-export const DEFAULT_GURU_PIN = '1234';
 
 function isBrowser(): boolean {
   return (
@@ -227,39 +226,78 @@ export function formatDateTimeId(isoString: string): string {
   }).format(date);
 }
 
-export function exportResultsToExcel(results: CbtResult[]): void {
+export async function exportResultsToExcel(
+  results: CbtResult[]
+): Promise<void> {
   if (!isBrowser() || results.length === 0) return;
 
-  const sheetData = results.map((item, idx) => ({
-    No: idx + 1,
-    'Nama Siswa': item.studentName,
-    'Asal Sekolah': item.schoolName,
-    'Mata Pelajaran': item.subject || 'Semua Mata Pelajaran',
-    Skor: item.score,
-    'Jumlah Benar': item.correctCount,
-    'Jumlah Salah': item.wrongCount,
-    'Total Soal': item.totalQuestions,
-    'Waktu Selesai': formatDateTimeId(item.submittedAt),
-  }));
-
-  const worksheet = XLSX.utils.json_to_sheet(sheetData);
-  worksheet['!cols'] = [
-    { wch: 5 },
-    { wch: 24 },
-    { wch: 26 },
-    { wch: 22 },
-    { wch: 8 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 20 },
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Nilai Ujian');
-
   const today = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(workbook, `rekap-nilai-cbt-sd-${today}.xlsx`);
+
+  await writeXlsxFile(results, {
+    sheet: 'Rekap Nilai Ujian',
+    columns: [
+      {
+        header: { value: 'No', fontWeight: 'bold' },
+        type: Number,
+        value: (_item, idx) => idx + 1,
+        width: 6,
+      },
+      {
+        header: { value: 'Jenjang', fontWeight: 'bold' },
+        type: String,
+        value: (item) => item.level || 'SD/MI',
+        width: 12,
+      },
+      {
+        header: { value: 'Nama Siswa', fontWeight: 'bold' },
+        type: String,
+        value: (item) => item.studentName,
+        width: 24,
+      },
+      {
+        header: { value: 'Asal Sekolah', fontWeight: 'bold' },
+        type: String,
+        value: (item) => item.schoolName,
+        width: 26,
+      },
+      {
+        header: { value: 'Mata Pelajaran', fontWeight: 'bold' },
+        type: String,
+        value: (item) => item.subject || 'Semua Mata Pelajaran',
+        width: 22,
+      },
+      {
+        header: { value: 'Skor', fontWeight: 'bold' },
+        type: Number,
+        value: (item) => item.score,
+        width: 8,
+      },
+      {
+        header: { value: 'Jumlah Benar', fontWeight: 'bold' },
+        type: Number,
+        value: (item) => item.correctCount,
+        width: 14,
+      },
+      {
+        header: { value: 'Jumlah Salah', fontWeight: 'bold' },
+        type: Number,
+        value: (item) => item.wrongCount,
+        width: 14,
+      },
+      {
+        header: { value: 'Total Soal', fontWeight: 'bold' },
+        type: Number,
+        value: (item) => item.totalQuestions,
+        width: 12,
+      },
+      {
+        header: { value: 'Waktu Selesai', fontWeight: 'bold' },
+        type: String,
+        value: (item) => formatDateTimeId(item.submittedAt),
+        width: 20,
+      },
+    ],
+  }).toFile(`rekap-nilai-cbt-${today}.xlsx`);
 }
 
 function escapeCsvCell(value: string | number): string {
@@ -275,6 +313,7 @@ export function exportResultsToCsv(results: CbtResult[]): void {
 
   const headers = [
     'No',
+    'Jenjang',
     'Nama Siswa',
     'Asal Sekolah',
     'Mata Pelajaran',
@@ -287,6 +326,7 @@ export function exportResultsToCsv(results: CbtResult[]): void {
 
   const rows = results.map((item, idx) => [
     idx + 1,
+    item.level || 'SD/MI',
     item.studentName,
     item.schoolName,
     item.subject || 'Semua Mata Pelajaran',
@@ -308,7 +348,7 @@ export function exportResultsToCsv(results: CbtResult[]): void {
   const link = document.createElement('a');
   const today = new Date().toISOString().slice(0, 10);
   link.href = url;
-  link.setAttribute('download', `rekap-nilai-cbt-sd-${today}.csv`);
+  link.setAttribute('download', `rekap-nilai-cbt-${today}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

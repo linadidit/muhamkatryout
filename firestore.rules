@@ -37,8 +37,9 @@ service cloud.firestore {
 
     function isValidQuestion(data) {
       return data.keys().hasAll(['id', 'subject', 'question', 'options', 'correctAnswer', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'subject', 'question', 'questionHtml', 'questionType', 'options', 'optionsHtml', 'correctAnswer', 'correctAnswers', 'statements', 'orderIndex', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'level', 'subject', 'question', 'questionHtml', 'questionType', 'options', 'optionsHtml', 'correctAnswer', 'correctAnswers', 'statements', 'orderIndex', 'updatedAt'])
         && isValidId(data.id)
+        && (!('level' in data) || data.level in ['SD/MI', 'SMP/MTs'])
         && isNonEmptyString(data.subject, 80)
         && isNonEmptyString(data.question, 2000)
         && (!('questionHtml' in data) || isNonEmptyString(data.questionHtml, 100000))
@@ -95,6 +96,14 @@ service cloud.firestore {
         && isNonEmptyString(data.updatedAt, 64);
     }
 
+    function isValidGuruAuth(data) {
+      return data.keys().hasAll(['guruPinHash', 'updatedAt'])
+        && data.keys().hasOnly(['guruPinHash', 'updatedAt'])
+        && isNonEmptyString(data.guruPinHash, 256)
+        && data.guruPinHash.matches('^pbkdf2_v1:[0-9a-fA-F]{32}:[0-9a-fA-F]{64}$')
+        && isNonEmptyString(data.updatedAt, 64);
+    }
+
     function isValidActiveSession(data) {
       return data.keys().hasAll([
           'id', 'studentName', 'schoolName', 'identityKey',
@@ -103,12 +112,13 @@ service cloud.firestore {
           'status', 'lastUpdatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'studentName', 'schoolName', 'identityKey',
+          'id', 'level', 'studentName', 'schoolName', 'identityKey',
           'selectedSubject', 'startedAt', 'durationMinutes',
           'answeredCount', 'doubtfulCount', 'totalQuestions',
           'status', 'lastUpdatedAt'
         ])
         && isValidId(data.id)
+        && (!('level' in data) || data.level in ['SD/MI', 'SMP/MTs'])
         && isNonEmptyString(data.studentName, 120)
         && isNonEmptyString(data.schoolName, 160)
         && isNonEmptyString(data.identityKey, 280)
@@ -138,11 +148,12 @@ service cloud.firestore {
           'totalQuestions', 'submittedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'studentName', 'schoolName', 'identityKey',
+          'id', 'level', 'studentName', 'schoolName', 'identityKey',
           'subject', 'score', 'correctCount', 'wrongCount',
           'totalQuestions', 'submittedAt'
         ])
         && isValidId(data.id)
+        && (!('level' in data) || data.level in ['SD/MI', 'SMP/MTs'])
         && isNonEmptyString(data.studentName, 120)
         && isNonEmptyString(data.schoolName, 160)
         && isNonEmptyString(data.identityKey, 280)
@@ -171,9 +182,10 @@ service cloud.firestore {
     }
 
     match /settings/{settingId} {
-      allow get: if settingId == 'exam';
+      allow get: if settingId == 'exam' || settingId == 'guru_auth';
       allow list: if false;
-      allow create, update: if settingId == 'exam' && isValidSettings(incoming());
+      allow create, update: if (settingId == 'exam' && isValidSettings(incoming()))
+        || (settingId == 'guru_auth' && isValidGuruAuth(incoming()));
       allow delete: if false;
     }
 

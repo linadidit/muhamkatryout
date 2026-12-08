@@ -24,11 +24,14 @@ import {
 } from 'lucide-react';
 import {
   ALL_SUBJECTS_VALUE,
+  EDUCATION_LEVELS,
   OPTION_LETTERS,
+  normalizeEducationLevel,
   type ActiveExamSession,
   type AppRoute,
   type CbtQuestion,
   type CbtResult,
+  type EducationLevel,
   type OptionLetter,
   type QuestionType,
   type TrueFalseStatement,
@@ -44,7 +47,6 @@ import {
 import {
   DEFAULT_APP_TITLE,
   DEFAULT_EXAM_DURATION_MINUTES,
-  DEFAULT_GURU_PIN,
   clearAllResultsDocs,
   deleteActiveSessionDoc,
   deleteQuestionDoc,
@@ -52,11 +54,13 @@ import {
   ensureDefaultExamData,
   importQuestionsBatch,
   resetQuestionsToDefault,
+  seedStarterQuestionsForLevel,
   subscribeActiveSessions,
   subscribeExamSettings,
   subscribeQuestions,
   subscribeResults,
   updateExamSettings,
+  updateGuruPin,
   upsertQuestion,
   verifyGuruPin,
 } from '../lib/firestoreSync';
@@ -68,7 +72,7 @@ interface GuruPageProps {
   onNavigate: (route: AppRoute) => void;
 }
 
-const PRESET_SUBJECTS = [
+const SD_SUBJECTS = [
   'Matematika',
   'Bahasa Indonesia',
   'IPAS',
@@ -76,6 +80,21 @@ const PRESET_SUBJECTS = [
   'Pendidikan Agama',
   'Bahasa Inggris',
   'Seni Budaya',
+  'PJOK',
+];
+
+const SMP_SUBJECTS = [
+  'Matematika',
+  'Bahasa Indonesia',
+  'Bahasa Inggris',
+  'IPA',
+  'IPS',
+  'PPKn',
+  'Informatika',
+  'Pendidikan Agama',
+  'Seni Budaya',
+  'PJOK',
+  'Prakarya',
 ];
 
 type GuruTab = 'questions' | 'live' | 'results';
@@ -102,7 +121,6 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [savedDuration, setSavedDuration] = useState<number>(
     DEFAULT_EXAM_DURATION_MINUTES
   );
-  const [savedPin, setSavedPin] = useState<string>(DEFAULT_GURU_PIN);
   const [durationError, setDurationError] = useState('');
   const [durationFeedback, setDurationFeedback] = useState('');
   const [savingDuration, setSavingDuration] = useState(false);
@@ -122,6 +140,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   );
   const [editingRichSource, setEditingRichSource] =
     useState<CbtQuestion | null>(null);
+  const [questionLevel, setQuestionLevel] = useState<EducationLevel>('SD/MI');
   const [questionType, setQuestionType] =
     useState<QuestionType>('multiple_choice');
   const [subject, setSubject] = useState('');
@@ -143,11 +162,16 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [formError, setFormError] = useState('');
   const [formFeedback, setFormFeedback] = useState('');
   const [savingQuestion, setSavingQuestion] = useState(false);
+  const [seedingLevel, setSeedingLevel] = useState(false);
 
   // Filters
+  const [levelFilter, setLevelFilter] = useState<'ALL' | EducationLevel>('ALL');
   const [subjectFilter, setSubjectFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [schoolFilter, setSchoolFilter] = useState('ALL');
+  const [resultLevelFilter, setResultLevelFilter] = useState<
+    'ALL' | EducationLevel
+  >('ALL');
 
   // Confirmation dialogs
   const [deleteQuestionTarget, setDeleteQuestionTarget] =
@@ -179,7 +203,6 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       setTitleInput(nextTitle);
       setSavedDuration(settings.durationMinutes);
       setDurationInput(String(settings.durationMinutes));
-      setSavedPin(settings.guruPin?.trim() || DEFAULT_GURU_PIN);
     });
     const unsubSessions = subscribeActiveSessions((sessions) => {
       setActiveSessions(sessions);
@@ -247,7 +270,6 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       await updateExamSettings({
         appTitle: trimmedTitle,
         durationMinutes: parsed,
-        guruPin: savedPin,
       });
       setDurationFeedback(
         `Pengaturan disimpan: "${trimmedTitle}" (${Math.round(parsed)} menit).`
@@ -272,10 +294,6 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       setPinChangeError('Semua kolom PIN wajib diisi.');
       return;
     }
-    if (trimmedOld !== savedPin) {
-      setPinChangeError('PIN lama tidak sesuai.');
-      return;
-    }
     if (trimmedNew.length < 4 || trimmedNew.length > 20) {
       setPinChangeError('PIN baru harus terdiri dari 4 sampai 20 karakter.');
       return;
@@ -288,16 +306,19 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setSavingPin(true);
     setPinChangeError('');
     try {
-      await updateExamSettings({
-        appTitle: savedTitle,
-        durationMinutes: savedDuration,
-        guruPin: trimmedNew,
-      });
+      const oldValid = await verifyGuruPin(trimmedOld);
+      if (!oldValid) {
+        setPinChangeError('PIN lama tidak sesuai.');
+        setSavingPin(false);
+        return;
+      }
+
+      await updateGuruPin(trimmedNew);
       setOldPinInput('');
       setNewPinInput('');
       setConfirmPinInput('');
       setPinChangeFeedback(
-        'PIN Panel Guru berhasil diperbarui dan tersinkron ke semua perangkat.'
+        'PIN Panel Guru berhasil diperbarui (tersimpan ter-hash) dan tersinkron ke semua perangkat.'
       );
       window.setTimeout(() => setPinChangeFeedback(''), 3500);
     } catch {
@@ -311,6 +332,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setEditingId(null);
     setEditingOrderIndex(undefined);
     setEditingRichSource(null);
+    setQuestionLevel(levelFilter === 'SMP/MTs' ? 'SMP/MTs' : 'SD/MI');
     setQuestionType('multiple_choice');
     setSubject('');
     setQuestionText('');
@@ -365,6 +387,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
           id:
             editingId ||
             `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          level: questionLevel,
           subject: trimmedSubject,
           question: trimmedQuestion,
           questionHtml:
@@ -439,6 +462,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
         id:
           editingId ||
           `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        level: questionLevel,
         subject: trimmedSubject,
         question: trimmedQuestion,
         questionHtml:
@@ -482,6 +506,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setEditingId(q.id);
     setEditingOrderIndex(q.orderIndex);
     setEditingRichSource(q);
+    setQuestionLevel(normalizeEducationLevel(q.level));
     setQuestionType(
       isTf
         ? 'true_false_table'
@@ -526,23 +551,57 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
 
   const handleConfirmResetDefaults = async () => {
     setIsResetModalOpen(false);
-    await resetQuestionsToDefault();
+    const scope = levelFilter === 'ALL' ? undefined : levelFilter;
+    await resetQuestionsToDefault(scope);
     resetForm();
     setSubjectFilter('ALL');
-    setFormFeedback('Bank soal berhasil dikembalikan ke soal bawaan.');
-    window.setTimeout(() => setFormFeedback(''), 3000);
+    setFormFeedback(
+      scope
+        ? `Bank soal ${scope} berhasil dikembalikan ke soal contoh bawaan.`
+        : 'Seluruh bank soal SD/MI dan SMP/MTs berhasil dikembalikan ke soal bawaan.'
+    );
+    window.setTimeout(() => setFormFeedback(''), 3500);
+  };
+
+  const handleSeedLevelStarter = async (targetLevel: EducationLevel) => {
+    if (seedingLevel) return;
+    setSeedingLevel(true);
+    try {
+      const startOrderIndex =
+        questions.reduce((max, q) => Math.max(max, q.orderIndex ?? 0), -1) + 1;
+      const count = await seedStarterQuestionsForLevel(
+        targetLevel,
+        startOrderIndex
+      );
+      setSubjectFilter('ALL');
+      setFormFeedback(
+        `${count} contoh soal ${targetLevel} berhasil ditambahkan ke bank soal.`
+      );
+      window.setTimeout(() => setFormFeedback(''), 4000);
+    } catch {
+      setFormError('Gagal menambahkan contoh soal. Periksa koneksi internet.');
+    } finally {
+      setSeedingLevel(false);
+    }
   };
 
   const handleImportWordQuestions = async (
     imported: CbtQuestion[],
-    replaceExisting: boolean
+    replaceExisting: boolean,
+    targetLevel: EducationLevel
   ) => {
     const startOrderIndex =
       questions.reduce((max, q) => Math.max(max, q.orderIndex ?? 0), -1) + 1;
-    await importQuestionsBatch(imported, replaceExisting, startOrderIndex);
+    await importQuestionsBatch(
+      imported,
+      replaceExisting,
+      startOrderIndex,
+      replaceExisting ? targetLevel : undefined
+    );
+    setLevelFilter(targetLevel);
     setSubjectFilter('ALL');
     setFormFeedback(
-      `${imported.length} soal dari file Word berhasil diimpor dan disinkronkan.`
+      `${imported.length} soal (${targetLevel}) dari file Word berhasil diimpor dan disinkronkan.`
     );
     window.setTimeout(() => setFormFeedback(''), 4000);
   };
@@ -565,23 +624,57 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setIsClearResultsModalOpen(false);
     await clearAllResultsDocs();
     setSchoolFilter('ALL');
+    setResultLevelFilter('ALL');
     setSearchQuery('');
   };
 
-  const availableSubjects = useMemo(
-    () => Array.from(new Set(questions.map((q) => q.subject))),
+  const sdQuestionCount = useMemo(
+    () =>
+      questions.filter((q) => normalizeEducationLevel(q.level) === 'SD/MI')
+        .length,
     [questions]
   );
 
-  const subjectInputSuggestions = useMemo(
-    () => Array.from(new Set([...PRESET_SUBJECTS, ...availableSubjects])),
-    [availableSubjects]
+  const smpQuestionCount = useMemo(
+    () =>
+      questions.filter((q) => normalizeEducationLevel(q.level) === 'SMP/MTs')
+        .length,
+    [questions]
+  );
+
+  const levelScopedQuestions = useMemo(() => {
+    if (levelFilter === 'ALL') return questions;
+    return questions.filter(
+      (q) => normalizeEducationLevel(q.level) === levelFilter
+    );
+  }, [questions, levelFilter]);
+
+  const availableSubjects = useMemo(
+    () => Array.from(new Set(levelScopedQuestions.map((q) => q.subject))),
+    [levelScopedQuestions]
+  );
+
+  const subjectInputSuggestions = useMemo(() => {
+    const preset = questionLevel === 'SMP/MTs' ? SMP_SUBJECTS : SD_SUBJECTS;
+    return Array.from(new Set([...preset, ...availableSubjects]));
+  }, [questionLevel, availableSubjects]);
+
+  const wordModalSuggestions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...SD_SUBJECTS,
+          ...SMP_SUBJECTS,
+          ...questions.map((q) => q.subject),
+        ])
+      ),
+    [questions]
   );
 
   const filteredQuestions = useMemo(() => {
-    if (subjectFilter === 'ALL') return questions;
-    return questions.filter((q) => q.subject === subjectFilter);
-  }, [questions, subjectFilter]);
+    if (subjectFilter === 'ALL') return levelScopedQuestions;
+    return levelScopedQuestions.filter((q) => q.subject === subjectFilter);
+  }, [levelScopedQuestions, subjectFilter]);
 
   const uniqueSchools = useMemo(
     () =>
@@ -594,6 +687,9 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const filteredResults = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return results.filter((r) => {
+      const matchesLevel =
+        resultLevelFilter === 'ALL' ||
+        normalizeEducationLevel(r.level) === resultLevelFilter;
       const matchesSchool =
         schoolFilter === 'ALL' || r.schoolName === schoolFilter;
       const matchesSearch =
@@ -601,9 +697,9 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
         r.studentName.toLowerCase().includes(query) ||
         r.schoolName.toLowerCase().includes(query) ||
         (r.subject || '').toLowerCase().includes(query);
-      return matchesSchool && matchesSearch;
+      return matchesLevel && matchesSchool && matchesSearch;
     });
-  }, [results, schoolFilter, searchQuery]);
+  }, [results, resultLevelFilter, schoolFilter, searchQuery]);
 
   if (!mounted) {
     return (
@@ -740,7 +836,10 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
               {savedTitle}
             </h1>
             <p className="mt-1 text-sm text-slate-600 tabular-nums">
-              <span>{questions.length} Soal</span>
+              <span>
+                {questions.length} Soal ({sdQuestionCount} SD/MI ·{' '}
+                {smpQuestionCount} SMP/MTs)
+              </span>
               <span aria-hidden="true"> · </span>
               <span>Durasi {savedDuration} Menit</span>
               <span aria-hidden="true"> · </span>
@@ -841,7 +940,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                         setTitleInput(e.target.value);
                         if (durationError) setDurationError('');
                       }}
-                      placeholder="Contoh: Ujian Pintar SD/MI"
+                      placeholder="Contoh: Ujian Pintar"
                       className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                     />
                   </div>
@@ -1047,6 +1146,31 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                   )}
 
                   <div>
+                    <span className="mb-1.5 block text-sm font-semibold text-slate-800">
+                      Jenjang Ujian
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {EDUCATION_LEVELS.map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => {
+                            setQuestionLevel(lvl);
+                            if (formError) setFormError('');
+                          }}
+                          className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                            questionLevel === lvl
+                              ? 'border-sky-600 bg-sky-50 text-sky-800'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {lvl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
                     <label
                       htmlFor="q-subject"
                       className="mb-1.5 block text-sm font-semibold text-slate-800"
@@ -1062,7 +1186,11 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                         setSubject(e.target.value);
                         if (formError) setFormError('');
                       }}
-                      placeholder="Ketik atau pilih mata pelajaran (misal: IPAS, Bahasa Indonesia)"
+                      placeholder={
+                        questionLevel === 'SMP/MTs'
+                          ? 'Ketik atau pilih mata pelajaran (misal: IPA, IPS, Matematika)'
+                          : 'Ketik atau pilih mata pelajaran (misal: IPAS, Bahasa Indonesia)'
+                      }
                       className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                     />
                     <datalist id="subject-suggestions">
@@ -1142,7 +1270,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                       placeholder={
                         questionType === 'true_false_table'
                           ? 'Tuliskan informasi bacaan dan instruksi "Tentukan benar atau salah setiap pernyataan berdasarkan teks."'
-                          : 'Tuliskan soal dengan bahasa yang jelas untuk siswa SD/MI...'
+                          : `Tuliskan soal dengan bahasa yang jelas untuk siswa ${questionLevel}...`
                       }
                       className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                     />
@@ -1367,44 +1495,91 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
 
               {/* Right: Saved Questions List */}
               <section className="space-y-4 lg:col-span-7">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <h2 className="font-display text-lg font-bold text-slate-900">
-                      Bank Soal ({filteredQuestions.length})
-                    </h2>
-                    <select
-                      aria-label="Filter mata pelajaran"
-                      value={subjectFilter}
-                      onChange={(e) => setSubjectFilter(e.target.value)}
-                      className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-sky-600 focus:outline-none"
-                    >
-                      <option value="ALL">Semua Mapel</option>
-                      {availableSubjects.map((sub) => (
-                        <option key={sub} value={sub}>
-                          {sub}
-                        </option>
-                      ))}
-                    </select>
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h2 className="font-display text-lg font-bold text-slate-900">
+                        Bank Soal ({filteredQuestions.length})
+                      </h2>
+                      <select
+                        aria-label="Filter mata pelajaran"
+                        value={subjectFilter}
+                        onChange={(e) => setSubjectFilter(e.target.value)}
+                        className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-sky-600 focus:outline-none"
+                      >
+                        <option value="ALL">Semua Mapel</option>
+                        {availableSubjects.map((sub) => (
+                          <option key={sub} value={sub}>
+                            {sub}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIsWordImportOpen(true)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                      >
+                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Upload Word (.docx)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsResetModalOpen(true)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100 whitespace-nowrap shrink-0"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Reset ke Soal Default</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setIsWordImportOpen(true)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                  {/* Level Filter Tabs */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                    <span className="text-xs font-semibold text-slate-500">
+                      Jenjang:
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Filter jenjang soal"
+                      className="inline-flex flex-wrap gap-1.5"
                     >
-                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Upload Word (.docx)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsResetModalOpen(true)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100 whitespace-nowrap shrink-0"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Reset ke Soal Default</span>
-                    </button>
+                      {(
+                        [
+                          {
+                            value: 'ALL' as const,
+                            label: `Semua (${questions.length})`,
+                          },
+                          {
+                            value: 'SD/MI' as const,
+                            label: `SD/MI (${sdQuestionCount})`,
+                          },
+                          {
+                            value: 'SMP/MTs' as const,
+                            label: `SMP/MTs (${smpQuestionCount})`,
+                          },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.value}
+                          type="button"
+                          onClick={() => {
+                            setLevelFilter(tab.value);
+                            setSubjectFilter('ALL');
+                          }}
+                          className={`min-h-[34px] rounded-xl border px-3 py-1 text-xs font-bold transition-colors ${
+                            levelFilter === tab.value
+                              ? 'border-sky-600 bg-sky-50 text-sky-800'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -1415,12 +1590,29 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                       aria-hidden="true"
                     />
                     <p className="mt-3 font-display text-lg font-bold text-slate-900">
-                      Belum Ada Soal
+                      {levelFilter === 'ALL'
+                        ? 'Belum Ada Soal'
+                        : `Belum Ada Soal Jenjang ${levelFilter}`}
                     </p>
                     <p className="mt-1 text-sm text-slate-600">
-                      Tambahkan soal baru melalui formulir di samping atau klik
-                      Reset ke Soal Default.
+                      Tambahkan soal baru melalui formulir di samping, upload file
+                      Word (.docx), atau isi paket contoh soal bawaan.
                     </p>
+                    {levelFilter !== 'ALL' && levelScopedQuestions.length === 0 && (
+                      <button
+                        type="button"
+                        disabled={seedingLevel}
+                        onClick={() => void handleSeedLevelStarter(levelFilter)}
+                        className="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-sky-700 disabled:opacity-60"
+                      >
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                        <span>
+                          {seedingLevel
+                            ? 'Menambahkan Soal...'
+                            : `Isi Contoh Soal ${levelFilter}`}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-3.5">
@@ -1432,6 +1624,10 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <p className="text-xs font-semibold text-slate-500">
                             <span className="text-sky-700">Soal {index + 1}</span>
+                            <span aria-hidden="true"> · </span>
+                            <span className="text-slate-700">
+                              {normalizeEducationLevel(q.level)}
+                            </span>
                             <span aria-hidden="true"> · </span>
                             <span>{q.subject}</span>
                           </p>
@@ -1668,11 +1864,12 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+                  <table className="w-full min-w-[840px] border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">
                         <th className="px-4 py-3.5">No</th>
                         <th className="px-4 py-3.5">Nama Siswa</th>
+                        <th className="px-4 py-3.5">Jenjang</th>
                         <th className="px-4 py-3.5">Asal Sekolah</th>
                         <th className="px-4 py-3.5">Mata Pelajaran</th>
                         <th className="px-4 py-3.5 text-center">Progres Jawaban</th>
@@ -1691,6 +1888,9 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                           </td>
                           <td className="px-4 py-3.5 font-semibold text-slate-900">
                             {sess.studentName}
+                          </td>
+                          <td className="px-4 py-3.5 text-xs font-bold text-sky-800 whitespace-nowrap">
+                            {normalizeEducationLevel(sess.level)}
                           </td>
                           <td className="px-4 py-3.5 text-slate-700">
                             {sess.schoolName}
@@ -1741,8 +1941,8 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
           <section className="mt-8 space-y-5">
             {/* Search, Filter & Excel/CSV Export Toolbar */}
             <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm xl:flex-row xl:items-center">
-              <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
-                <div className="relative flex-1 sm:max-w-xs">
+              <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                <div className="relative flex-1 sm:min-w-[200px] sm:max-w-xs">
                   <Search
                     className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
                     aria-hidden="true"
@@ -1756,6 +1956,24 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                     className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                   />
                 </div>
+
+                <select
+                  aria-label="Filter berdasarkan jenjang"
+                  value={resultLevelFilter}
+                  onChange={(e) =>
+                    setResultLevelFilter(
+                      e.target.value as 'ALL' | EducationLevel
+                    )
+                  }
+                  className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                >
+                  <option value="ALL">Semua Jenjang</option>
+                  {EDUCATION_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {lvl}
+                    </option>
+                  ))}
+                </select>
 
                 <select
                   aria-label="Filter berdasarkan asal sekolah"
@@ -1776,7 +1994,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                 <button
                   type="button"
                   disabled={filteredResults.length === 0}
-                  onClick={() => exportResultsToExcel(filteredResults)}
+                  onClick={() => void exportResultsToExcel(filteredResults)}
                   className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
                 >
                   <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
@@ -1832,11 +2050,12 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+                  <table className="w-full min-w-[880px] border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">
                         <th className="px-4 py-3.5">No</th>
                         <th className="px-4 py-3.5">Nama Siswa</th>
+                        <th className="px-4 py-3.5">Jenjang</th>
                         <th className="px-4 py-3.5">Asal Sekolah</th>
                         <th className="px-4 py-3.5">Mata Pelajaran</th>
                         <th className="px-4 py-3.5 text-right">Skor</th>
@@ -1856,6 +2075,9 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                           </td>
                           <td className="px-4 py-3.5 font-semibold text-slate-900">
                             {row.studentName}
+                          </td>
+                          <td className="px-4 py-3.5 text-xs font-bold text-sky-800 whitespace-nowrap">
+                            {normalizeEducationLevel(row.level)}
                           </td>
                           <td className="px-4 py-3.5 text-slate-700">
                             {row.schoolName}
@@ -1926,8 +2148,16 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       {/* Confirm Reset Default Questions */}
       <ConfirmModal
         isOpen={isResetModalOpen}
-        title="Reset ke Soal Default?"
-        description="Semua perubahan atau soal tambahan saat ini akan diganti dengan 10 soal contoh bawaan SD/MI."
+        title={
+          levelFilter === 'ALL'
+            ? 'Reset ke Soal Default?'
+            : `Reset Soal ${levelFilter} ke Default?`
+        }
+        description={
+          levelFilter === 'ALL'
+            ? 'Semua soal saat ini akan diganti dengan paket soal contoh bawaan SD/MI dan SMP/MTs.'
+            : `Semua soal jenjang ${levelFilter} saat ini akan diganti dengan paket soal contoh bawaan ${levelFilter}. Soal jenjang lain tidak terpengaruh.`
+        }
         confirmLabel="Ya, Reset Soal"
         tone="amber"
         onConfirm={() => void handleConfirmResetDefaults()}
@@ -1978,7 +2208,8 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       {/* Word (.docx) Question Import Modal */}
       <WordImportModal
         isOpen={isWordImportOpen}
-        defaultSubjectSuggestions={subjectInputSuggestions}
+        defaultLevel={levelFilter === 'ALL' ? 'SD/MI' : levelFilter}
+        defaultSubjectSuggestions={wordModalSuggestions}
         onClose={() => setIsWordImportOpen(false)}
         onImport={handleImportWordQuestions}
       />

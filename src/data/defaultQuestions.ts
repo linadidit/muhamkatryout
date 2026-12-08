@@ -1,6 +1,6 @@
-import type { CbtQuestion } from '../types/cbt';
+import type { CbtQuestion, EducationLevel } from '../types/cbt';
 
-export const DEFAULT_QUESTIONS: CbtQuestion[] = [
+const RAW_SD_QUESTIONS: CbtQuestion[] = [
   {
     id: 'q-mat-1',
     subject: 'Matematika',
@@ -278,3 +278,147 @@ export const DEFAULT_QUESTIONS: CbtQuestion[] = [
     correctAnswer: 'B',
   },
 ];
+
+export const DEFAULT_SD_QUESTIONS: CbtQuestion[] = RAW_SD_QUESTIONS.map(
+  (q) => ({
+    ...q,
+    level: 'SD/MI',
+  })
+);
+
+export const DEFAULT_SMP_QUESTIONS: CbtQuestion[] = [
+  {
+    id: 'q-smp-mat-1',
+    level: 'SMP/MTs',
+    subject: 'Matematika',
+    question:
+      'Hasil dari (-12) + 8 × 3 - (-6) adalah ...',
+    options: ['18', '6', '12', '-6'],
+    correctAnswer: 'A',
+  },
+  {
+    id: 'q-smp-mat-2',
+    level: 'SMP/MTs',
+    subject: 'Matematika',
+    questionType: 'multiple_response',
+    question:
+      'Diketahui himpunan A = {x | 2 ≤ x < 10, x bilangan prima}. Pernyataan yang benar tentang himpunan A adalah ...',
+    options: [
+      '2 merupakan anggota himpunan A',
+      '9 merupakan anggota himpunan A',
+      'Banyak anggota himpunan A adalah 4',
+      '5 dan 7 merupakan anggota himpunan A',
+    ],
+    correctAnswer: 'A',
+    correctAnswers: ['A', 'C', 'D'],
+  },
+  {
+    id: 'q-smp-mat-3',
+    level: 'SMP/MTs',
+    subject: 'Matematika',
+    question:
+      'Sebuah peta memiliki skala 1 : 250.000. Jika jarak dua kota pada peta adalah 6 cm, jarak sebenarnya kedua kota tersebut adalah ...',
+    options: ['1,5 km', '15 km', '150 km', '25 km'],
+    correctAnswer: 'B',
+  },
+  {
+    id: 'q-smp-bin-1',
+    level: 'SMP/MTs',
+    subject: 'Bahasa Indonesia',
+    question:
+      'Bacalah kutipan teks berikut!\n"Pengelolaan sampah plastik di lingkungan sekolah perlu melibatkan seluruh warga sekolah agar tercipta budaya bersih dan sehat secara berkelanjutan."\nMakna kata "berkelanjutan" pada kalimat tersebut adalah ...',
+    options: [
+      'Berlangsung terus-menerus',
+      'Dilakukan sesekali saja',
+      'Memerlukan biaya besar',
+      'Hanya dikerjakan petugas',
+    ],
+    correctAnswer: 'A',
+  },
+  {
+    id: 'q-smp-bin-2',
+    level: 'SMP/MTs',
+    subject: 'Bahasa Indonesia',
+    questionType: 'true_false_table',
+    question:
+      'Perhatikan kalimat-kalimat berikut dan tentukan apakah penggunaan kata bakunya Benar atau Salah.',
+    options: ['Benar', 'Salah', '-', '-'],
+    correctAnswer: 'A',
+    statements: [
+      {
+        label: 'a',
+        text: 'Para siswa melakukan praktik laboratorium IPA di ruang sebelah.',
+        correctAnswer: 'Benar',
+      },
+      {
+        label: 'b',
+        text: 'Apotik sekolah menyediakan perlengkapan pertolongan pertama.',
+        correctAnswer: 'Salah',
+      },
+      {
+        label: 'c',
+        text: 'Hasil analisis data percobaan ditulis dalam laporan resmi.',
+        correctAnswer: 'Benar',
+      },
+    ],
+  },
+  {
+    id: 'q-smp-ipa-1',
+    level: 'SMP/MTs',
+    subject: 'IPA',
+    question:
+      'Organel sel yang berfungsi sebagai tempat berlangsungnya respirasi seluler dan penghasil energi utama pada sel eukariotik adalah ...',
+    options: ['Ribosom', 'Mitokondria', 'Lisosom', 'Badan Golgi'],
+    correctAnswer: 'B',
+  },
+  {
+    id: 'q-smp-ipa-2',
+    level: 'SMP/MTs',
+    subject: 'IPA',
+    question:
+      'Sebuah benda bermassa 4 kg didorong dengan gaya sebesar 24 N pada permukaan licin. Percepatan yang dialami benda tersebut adalah ...',
+    options: ['4 m/s²', '6 m/s²', '20 m/s²', '96 m/s²'],
+    correctAnswer: 'B',
+  },
+  {
+    id: 'q-smp-ips-1',
+    level: 'SMP/MTs',
+    subject: 'IPS',
+    question:
+      'Interaksi sosial yang terjadi karena adanya pertukaran budaya dan kerja sama antarnegara dalam bidang ekonomi disebut ...',
+    options: [
+      'Isolasi budaya',
+      'Globalisasi dan kerja sama internasional',
+      'Urbanisasi penduduk',
+      'Diferensiasi sosial',
+    ],
+    correctAnswer: 'B',
+  },
+  {
+    id: 'q-smp-eng-1',
+    level: 'SMP/MTs',
+    subject: 'Bahasa Inggris',
+    question:
+      'Rina: "Congratulations on winning the science olympiad!"\nBima: "____. I really appreciate your support."',
+    options: [
+      'Thank you very much',
+      'Never mind',
+      'Good luck to you',
+      'See you tomorrow',
+    ],
+    correctAnswer: 'A',
+  },
+];
+
+export const DEFAULT_QUESTIONS: CbtQuestion[] = [
+  ...DEFAULT_SD_QUESTIONS,
+  ...DEFAULT_SMP_QUESTIONS,
+];
+
+export function getDefaultQuestionsByLevel(
+  level?: EducationLevel
+): CbtQuestion[] {
+  if (level === 'SMP/MTs') return DEFAULT_SMP_QUESTIONS;
+  if (level === 'SD/MI') return DEFAULT_SD_QUESTIONS;
+  return DEFAULT_QUESTIONS;
+}

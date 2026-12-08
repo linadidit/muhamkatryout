@@ -4,6 +4,14 @@ export const OPTION_LETTERS: OptionLetter[] = ['A', 'B', 'C', 'D'];
 
 export const ALL_SUBJECTS_VALUE = 'ALL';
 
+export type EducationLevel = 'SD/MI' | 'SMP/MTs';
+
+export const EDUCATION_LEVELS: EducationLevel[] = ['SD/MI', 'SMP/MTs'];
+
+export function normalizeEducationLevel(level?: string | null): EducationLevel {
+  return level === 'SMP/MTs' ? 'SMP/MTs' : 'SD/MI';
+}
+
 export type QuestionType =
   | 'multiple_choice'
   | 'multiple_response'
@@ -20,6 +28,7 @@ export interface TrueFalseStatement {
 
 export interface CbtQuestion {
   id: string;
+  level?: EducationLevel;
   question: string;
   questionHtml?: string;
   questionType?: QuestionType;
@@ -35,6 +44,7 @@ export interface CbtQuestion {
 
 export interface CbtResult {
   id: string;
+  level?: EducationLevel;
   studentName: string;
   schoolName: string;
   identityKey: string;
@@ -49,7 +59,6 @@ export interface CbtResult {
 export interface CbtSettings {
   appTitle?: string;
   durationMinutes: number;
-  guruPin?: string;
   defaultSeeded: boolean;
   mathPackVersion?: number;
   updatedAt: string;
@@ -57,6 +66,7 @@ export interface CbtSettings {
 
 export interface ActiveExamSession {
   id: string;
+  level?: EducationLevel;
   studentName: string;
   schoolName: string;
   identityKey: string;
@@ -72,6 +82,7 @@ export interface ActiveExamSession {
 
 export interface StudentSession {
   sessionId: string;
+  level?: EducationLevel;
   studentName: string;
   schoolName: string;
   identityKey: string;
@@ -86,6 +97,7 @@ export interface StudentSession {
 
 export interface ExamReviewItem {
   questionId: string;
+  level?: EducationLevel;
   question: string;
   questionHtml?: string;
   questionType?: QuestionType;

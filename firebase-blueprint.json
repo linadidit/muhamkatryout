@@ -2,7 +2,7 @@
   "entities": {
     "Question": {
       "title": "Question",
-      "description": "Soal pilihan ganda ujian SD/MI yang tersimpan di bank soal.",
+      "description": "Soal ujian SD/MI dan SMP/MTs yang tersimpan di bank soal.",
       "type": "object",
       "properties": {
         "id": {
@@ -10,6 +10,11 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "level": {
+          "type": "string",
+          "enum": ["SD/MI", "SMP/MTs"],
+          "description": "Jenjang pendidikan soal ujian (SD/MI atau SMP/MTs)."
         },
         "subject": {
           "type": "string",
@@ -74,11 +79,6 @@
         "durationMinutes": {
           "type": "number"
         },
-        "guruPin": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 20
-        },
         "defaultSeeded": {
           "type": "boolean"
         },
@@ -92,6 +92,23 @@
       },
       "required": ["durationMinutes", "defaultSeeded", "updatedAt"]
     },
+    "GuruAuth": {
+      "title": "GuruAuth",
+      "description": "Hash PBKDF2 PIN Panel Guru yang tersimpan terpisah dari pengaturan publik ujian.",
+      "type": "object",
+      "properties": {
+        "guruPinHash": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 256
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["guruPinHash", "updatedAt"]
+    },
     "ActiveSession": {
       "title": "ActiveSession",
       "description": "Status peserta yang sedang mengerjakan ujian secara real-time.",
@@ -102,6 +119,11 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "level": {
+          "type": "string",
+          "enum": ["SD/MI", "SMP/MTs"],
+          "description": "Jenjang pendidikan peserta yang sedang ujian."
         },
         "studentName": {
           "type": "string",
@@ -164,7 +186,7 @@
     },
     "ExamResult": {
       "title": "ExamResult",
-      "description": "Rekap nilai akhir peserta ujian SD/MI.",
+      "description": "Rekap nilai akhir peserta ujian SD/MI dan SMP/MTs.",
       "type": "object",
       "properties": {
         "id": {
@@ -172,6 +194,11 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "level": {
+          "type": "string",
+          "enum": ["SD/MI", "SMP/MTs"],
+          "description": "Jenjang pendidikan peserta ujian."
         },
         "studentName": {
           "type": "string",
@@ -231,7 +258,7 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/ExamSettings" },
-      "description": "Pengaturan durasi ujian dan status inisialisasi default."
+      "description": "Pengaturan durasi ujian (exam) serta kredensial PIN ter-hash terpisah (guru_auth)."
     },
     "/active_sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/ActiveSession" },

@@ -14,20 +14,95 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { DEFAULT_QUESTIONS } from '../data/defaultQuestions';
+import {
+  DEFAULT_QUESTIONS,
+  getDefaultQuestionsByLevel,
+} from '../data/defaultQuestions';
 import {
   OPTION_LETTERS,
+  normalizeEducationLevel,
   type ActiveExamSession,
   type CbtQuestion,
   type CbtResult,
   type CbtSettings,
+  type EducationLevel,
 } from '../types/cbt';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export const DEFAULT_EXAM_DURATION_MINUTES = 30;
-export const DEFAULT_APP_TITLE = 'Ujian Pintar SD/MI';
+export const DEFAULT_APP_TITLE = 'Ujian Pintar';
 export const DEFAULT_GURU_PIN = '1234';
 export const CURRENT_MATH_PACK_VERSION = 5;
+
+const PIN_HASH_PREFIX = 'pbkdf2_v1';
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2 !== 0) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function derivePinDigestHex(
+  pin: string,
+  salt: Uint8Array
+): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error('Web Crypto API tidak tersedia.');
+  }
+  const encoder = new TextEncoder();
+  const keyMaterial = await subtle.importKey(
+    'raw',
+    encoder.encode(pin.trim()),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const saltCopy = new Uint8Array(salt.byteLength);
+  saltCopy.set(salt);
+  const bits = await subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltCopy,
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+async function hashGuruPin(pin: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(salt);
+  const digest = await derivePinDigestHex(pin, salt);
+  return `${PIN_HASH_PREFIX}:${bytesToHex(salt)}:${digest}`;
+}
+
+async function verifyPinAgainstHash(
+  pin: string,
+  storedHash: string
+): Promise<boolean> {
+  const parts = storedHash.split(':');
+  if (parts.length !== 3 || parts[0] !== PIN_HASH_PREFIX) return false;
+  const salt = hexToBytes(parts[1]);
+  if (!salt || parts[2].length !== 64) return false;
+  const digest = await derivePinDigestHex(pin, salt);
+  if (digest.length !== parts[2].length) return false;
+  let diff = 0;
+  for (let i = 0; i < digest.length; i++) {
+    diff |= digest.charCodeAt(i) ^ parts[2].charCodeAt(i);
+  }
+  return diff === 0;
+}
 
 function serializeQuestionPayload(
   q: CbtQuestion,
@@ -58,6 +133,7 @@ function serializeQuestionPayload(
 
   const payload: Record<string, unknown> = {
     id: q.id,
+    level: normalizeEducationLevel(q.level),
     subject: q.subject.trim().slice(0, 80),
     question: (q.question.trim() || '-').slice(0, 2000),
     questionType: isTf
@@ -150,9 +226,14 @@ export async function ensureDefaultExamData(): Promise<void> {
         batch.set(settingsRef, {
           appTitle: DEFAULT_APP_TITLE,
           durationMinutes: DEFAULT_EXAM_DURATION_MINUTES,
-          guruPin: DEFAULT_GURU_PIN,
           defaultSeeded: true,
           mathPackVersion: CURRENT_MATH_PACK_VERSION,
+          updatedAt: now,
+        });
+
+        const guruPinHash = await hashGuruPin(DEFAULT_GURU_PIN);
+        batch.set(doc(db, 'settings', 'guru_auth'), {
+          guruPinHash,
           updatedAt: now,
         });
 
@@ -202,15 +283,16 @@ export function subscribeExamSettings(
       if (snapshot.exists()) {
         const data = snapshot.data() as CbtSettings;
         onData({
-          ...data,
           appTitle: data.appTitle?.trim() || DEFAULT_APP_TITLE,
-          guruPin: data.guruPin?.trim() || DEFAULT_GURU_PIN,
+          durationMinutes: data.durationMinutes,
+          defaultSeeded: Boolean(data.defaultSeeded),
+          mathPackVersion: data.mathPackVersion,
+          updatedAt: data.updatedAt || new Date().toISOString(),
         });
       } else {
         onData({
           appTitle: DEFAULT_APP_TITLE,
           durationMinutes: DEFAULT_EXAM_DURATION_MINUTES,
-          guruPin: DEFAULT_GURU_PIN,
           defaultSeeded: false,
           updatedAt: new Date().toISOString(),
         });
@@ -269,25 +351,97 @@ export function subscribeResults(
   );
 }
 
+interface LegacyExamSettingsDoc extends CbtSettings {
+  guruPin?: string;
+}
+
+interface GuruAuthDoc {
+  guruPinHash?: string;
+  updatedAt?: string;
+}
+
+async function scrubLegacyPinFromExamSettings(
+  existingExam: LegacyExamSettingsDoc | null
+): Promise<void> {
+  if (!existingExam || !('guruPin' in existingExam)) return;
+  await setDoc(doc(db, 'settings', 'exam'), {
+    appTitle: existingExam.appTitle?.trim() || DEFAULT_APP_TITLE,
+    durationMinutes: existingExam.durationMinutes || DEFAULT_EXAM_DURATION_MINUTES,
+    defaultSeeded: Boolean(existingExam.defaultSeeded),
+    mathPackVersion:
+      existingExam.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 export async function verifyGuruPin(inputPin: string): Promise<boolean> {
-  const path = 'settings/exam';
+  const path = 'settings/guru_auth';
+  const trimmedInput = inputPin.trim();
+  if (!trimmedInput) return false;
+
   try {
-    const snap = await getDoc(doc(db, 'settings', 'exam'));
-    const activePin = snap.exists()
-      ? ((snap.data() as CbtSettings).guruPin?.trim() || DEFAULT_GURU_PIN)
-      : DEFAULT_GURU_PIN;
-    return inputPin.trim() === activePin;
+    const authSnap = await getDoc(doc(db, 'settings', 'guru_auth'));
+    if (authSnap.exists()) {
+      const authData = authSnap.data() as GuruAuthDoc;
+      if (authData.guruPinHash) {
+        return await verifyPinAgainstHash(trimmedInput, authData.guruPinHash);
+      }
+    }
+
+    // Legacy fallback: check settings/exam once and migrate transparently to hashed storage
+    const examSnap = await getDoc(doc(db, 'settings', 'exam'));
+    const examData = examSnap.exists()
+      ? (examSnap.data() as LegacyExamSettingsDoc)
+      : null;
+    const legacyPin = examData?.guruPin?.trim() || DEFAULT_GURU_PIN;
+    if (trimmedInput !== legacyPin) {
+      return false;
+    }
+
+    const migratedHash = await hashGuruPin(legacyPin);
+    await setDoc(doc(db, 'settings', 'guru_auth'), {
+      guruPinHash: migratedHash,
+      updatedAt: new Date().toISOString(),
+    });
+    await scrubLegacyPinFromExamSettings(examData);
+    return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function updateGuruPin(newPin: string): Promise<void> {
+  const trimmedNew = newPin.trim().slice(0, 20);
+  if (trimmedNew.length < 4) {
+    throw new Error('PIN minimal 4 karakter.');
+  }
+  const path = 'settings/guru_auth';
+  try {
+    const guruPinHash = await hashGuruPin(trimmedNew);
+    await setDoc(doc(db, 'settings', 'guru_auth'), {
+      guruPinHash,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const examSnap = await getDoc(doc(db, 'settings', 'exam'));
+    if (examSnap.exists()) {
+      await scrubLegacyPinFromExamSettings(
+        examSnap.data() as LegacyExamSettingsDoc
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function updateExamSettings(params: {
   appTitle: string;
   durationMinutes: number;
-  guruPin?: string;
 }): Promise<void> {
-  const sanitizedTitle = (params.appTitle.trim() || DEFAULT_APP_TITLE).slice(0, 100);
+  const sanitizedTitle = (params.appTitle.trim() || DEFAULT_APP_TITLE).slice(
+    0,
+    100
+  );
   const sanitizedDuration = Math.min(
     300,
     Math.max(1, Math.round(params.durationMinutes))
@@ -295,16 +449,13 @@ export async function updateExamSettings(params: {
   const path = 'settings/exam';
   try {
     const snap = await getDoc(doc(db, 'settings', 'exam'));
-    const existingData = snap.exists() ? (snap.data() as CbtSettings) : null;
-    const pinToSave =
-      params.guruPin?.trim() ||
-      existingData?.guruPin?.trim() ||
-      DEFAULT_GURU_PIN;
+    const existingData = snap.exists()
+      ? (snap.data() as LegacyExamSettingsDoc)
+      : null;
 
     await setDoc(doc(db, 'settings', 'exam'), {
       appTitle: sanitizedTitle,
       durationMinutes: sanitizedDuration,
-      guruPin: pinToSave.slice(0, 20),
       defaultSeeded: true,
       mathPackVersion:
         existingData?.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
@@ -343,7 +494,8 @@ export async function deleteQuestionDoc(questionId: string): Promise<void> {
 export async function importQuestionsBatch(
   questionsToImport: CbtQuestion[],
   replaceExisting: boolean,
-  startOrderIndex = 0
+  startOrderIndex = 0,
+  replaceScopeLevel?: EducationLevel
 ): Promise<void> {
   const path = 'questions';
   try {
@@ -355,6 +507,12 @@ export async function importQuestionsBatch(
     if (replaceExisting) {
       const existingSnap = await getDocs(query(collection(db, path), limit(300)));
       existingSnap.docs.forEach((d) => {
+        if (replaceScopeLevel) {
+          const docLevel = normalizeEducationLevel(
+            (d.data() as CbtQuestion).level
+          );
+          if (docLevel !== replaceScopeLevel) return;
+        }
         operations.push({ type: 'delete', id: d.id });
       });
     }
@@ -388,15 +546,35 @@ export async function importQuestionsBatch(
   }
 }
 
-export async function resetQuestionsToDefault(): Promise<void> {
+export async function seedStarterQuestionsForLevel(
+  level: EducationLevel,
+  startOrderIndex: number
+): Promise<number> {
+  const starter = getDefaultQuestionsByLevel(level);
+  await importQuestionsBatch(starter, false, startOrderIndex);
+  return starter.length;
+}
+
+export async function resetQuestionsToDefault(
+  level?: EducationLevel
+): Promise<void> {
   const path = 'questions';
   try {
     const existingSnap = await getDocs(query(collection(db, path), limit(300)));
     const batch = writeBatch(db);
-    existingSnap.docs.forEach((d) => batch.delete(d.ref));
+    existingSnap.docs.forEach((d) => {
+      if (level) {
+        const docLevel = normalizeEducationLevel(
+          (d.data() as CbtQuestion).level
+        );
+        if (docLevel !== level) return;
+      }
+      batch.delete(d.ref);
+    });
 
     const now = new Date().toISOString();
-    DEFAULT_QUESTIONS.forEach((q, idx) => {
+    const defaults = level ? getDefaultQuestionsByLevel(level) : DEFAULT_QUESTIONS;
+    defaults.forEach((q, idx) => {
       batch.set(
         doc(db, 'questions', q.id),
         serializeQuestionPayload(q, idx, now)
@@ -436,6 +614,7 @@ export async function createActiveSessionDoc(
   try {
     await setDoc(doc(db, 'active_sessions', session.id), {
       ...session,
+      level: normalizeEducationLevel(session.level),
       studentName: session.studentName.trim().slice(0, 120),
       schoolName: session.schoolName.trim().slice(0, 160),
       identityKey: session.identityKey.slice(0, 280),
@@ -482,6 +661,7 @@ export async function submitResultAndClearSession(
     const batch = writeBatch(db);
     batch.set(doc(db, 'results', result.id), {
       ...result,
+      level: normalizeEducationLevel(result.level),
       studentName: result.studentName.trim().slice(0, 120),
       schoolName: result.schoolName.trim().slice(0, 160),
       identityKey: result.identityKey.slice(0, 280),

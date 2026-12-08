@@ -13,6 +13,7 @@ import {
 import {
   ALL_SUBJECTS_VALUE,
   OPTION_LETTERS,
+  normalizeEducationLevel,
   type AppRoute,
   type CbtQuestion,
   type CbtResult,
@@ -98,13 +99,17 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
 
   const questions = useMemo(() => {
     if (!session) return [];
+    const sessionLevel = normalizeEducationLevel(session.level);
+    const levelMatched = allQuestions.filter(
+      (q) => normalizeEducationLevel(q.level) === sessionLevel
+    );
     if (
       session.selectedSubject &&
       session.selectedSubject !== ALL_SUBJECTS_VALUE
     ) {
-      return allQuestions.filter((q) => q.subject === session.selectedSubject);
+      return levelMatched.filter((q) => q.subject === session.selectedSubject);
     }
-    return allQuestions;
+    return levelMatched;
   }, [allQuestions, session]);
 
   const submitExam = useCallback(
@@ -174,8 +179,10 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
           ? 'Semua Mata Pelajaran'
           : activeSession.selectedSubject;
 
+      const sessionLevel = normalizeEducationLevel(activeSession.level);
       const result: CbtResult = {
         id: `res-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        level: sessionLevel,
         studentName: activeSession.studentName,
         schoolName: activeSession.schoolName,
         identityKey: activeSession.identityKey,
@@ -421,6 +428,8 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
               {session.studentName}
             </p>
             <p className="truncate text-xs text-slate-500 sm:text-sm">
+              <span>{normalizeEducationLevel(session.level)}</span>
+              <span aria-hidden="true"> · </span>
               <span>{session.schoolName}</span>
               <span aria-hidden="true"> · </span>
               <span>{subjectHeaderLabel}</span>
@@ -461,6 +470,8 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
                 <span className="text-sky-700">
                   Soal {safeIndex + 1} dari {questions.length}
                 </span>
+                <span aria-hidden="true">·</span>
+                <span>{normalizeEducationLevel(session.level)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{currentQuestion.subject}</span>
               </div>

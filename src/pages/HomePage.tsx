@@ -31,11 +31,14 @@ import {
 import {
   DEFAULT_APP_TITLE,
   DEFAULT_EXAM_DURATION_MINUTES,
+  DEFAULT_HERO_IMAGE_URL,
   createActiveSessionDoc,
+  createSafeClientId,
   deleteActiveSessionDoc,
   ensureDefaultExamData,
   findCompletedResultByIdentity,
   makeIdentityKey,
+  sanitizeHeroImageUrl,
   subscribeExamSettings,
   subscribeQuestions,
 } from '../lib/firestoreSync';
@@ -53,6 +56,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const [durationMinutes, setDurationMinutes] = useState(
     DEFAULT_EXAM_DURATION_MINUTES
   );
+  const [heroImageUrl, setHeroImageUrl] = useState(DEFAULT_HERO_IMAGE_URL);
   const [activeSession, setActiveSession] = useState<StudentSession | null>(null);
 
   const [selectedLevel, setSelectedLevel] = useState<EducationLevel>('SD/MI');
@@ -102,6 +106,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
         rawTitle === 'Ujian Pintar SD/MI' ? DEFAULT_APP_TITLE : rawTitle;
       setAppTitle(nextTitle);
       setDurationMinutes(settings.durationMinutes);
+      setHeroImageUrl(sanitizeHeroImageUrl(settings.heroImageUrl));
+      setImageError(false);
     });
 
     return () => {
@@ -213,9 +219,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         return;
       }
 
-      const sessionId = `sess-${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 7)}`;
+      const sessionId = createSafeClientId('sess');
       const identityKey = makeIdentityKey(trimmedName, trimmedSchool);
       const startedAt = Date.now();
 
@@ -334,8 +338,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               {!imageError ? (
                 <img
-                  src="/src/assets/images/cbt_sd_hero_illustration_1796615167725.jpg"
-                  alt="Ilustrasi perlengkapan belajar siswa SD seperti buku catatan, pensil warna, globe, penggaris, dan kaca pembesar"
+                  src={heroImageUrl}
+                  alt="Ilustrasi halaman utama ruang ujian online siswa"
                   referrerPolicy="no-referrer"
                   onError={() => setImageError(true)}
                   className="aspect-4/3 w-full object-cover"

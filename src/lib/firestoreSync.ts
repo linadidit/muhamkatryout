@@ -33,6 +33,32 @@ export const DEFAULT_EXAM_DURATION_MINUTES = 30;
 export const DEFAULT_APP_TITLE = 'Ujian Pintar';
 export const DEFAULT_GURU_PIN = '1234';
 export const CURRENT_MATH_PACK_VERSION = 5;
+export const DEFAULT_HERO_IMAGE_URL =
+  '/src/assets/images/cbt_sd_hero_illustration_1796615167725.jpg';
+
+export function isValidHeroImageUrl(url?: string | null): boolean {
+  const trimmed = url?.trim() || '';
+  if (!trimmed || trimmed.length > 450000) return false;
+  return (
+    /^https:\/\/.+/i.test(trimmed) ||
+    /^\/[a-zA-Z0-9_./-]+$/.test(trimmed) ||
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  );
+}
+
+export function sanitizeHeroImageUrl(url?: string | null): string {
+  const trimmed = url?.trim() || '';
+  return isValidHeroImageUrl(trimmed) ? trimmed : DEFAULT_HERO_IMAGE_URL;
+}
+
+export function createSafeClientId(prefix: string): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    const compact = globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    return `${prefix}-${Date.now()}-${compact}`;
+  }
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${prefix}-${Date.now()}-${rand}`;
+}
 
 const PIN_HASH_PREFIX = 'pbkdf2_v1';
 
@@ -257,7 +283,7 @@ export function subscribeQuestions(
   const q = query(
     collection(db, path),
     orderBy('orderIndex', 'asc'),
-    limit(200)
+    limit(500)
   );
   return onSnapshot(
     q,
@@ -285,6 +311,9 @@ export function subscribeExamSettings(
         onData({
           appTitle: data.appTitle?.trim() || DEFAULT_APP_TITLE,
           durationMinutes: data.durationMinutes,
+          heroImageUrl: data.heroImageUrl
+            ? sanitizeHeroImageUrl(data.heroImageUrl)
+            : undefined,
           defaultSeeded: Boolean(data.defaultSeeded),
           mathPackVersion: data.mathPackVersion,
           updatedAt: data.updatedAt || new Date().toISOString(),
@@ -313,7 +342,7 @@ export function subscribeActiveSessions(
   const q = query(
     collection(db, path),
     orderBy('startedAt', 'desc'),
-    limit(200)
+    limit(500)
   );
   return onSnapshot(
     q,
@@ -336,7 +365,7 @@ export function subscribeResults(
   const q = query(
     collection(db, path),
     orderBy('submittedAt', 'desc'),
-    limit(300)
+    limit(1000)
   );
   return onSnapshot(
     q,
@@ -364,14 +393,18 @@ async function scrubLegacyPinFromExamSettings(
   existingExam: LegacyExamSettingsDoc | null
 ): Promise<void> {
   if (!existingExam || !('guruPin' in existingExam)) return;
-  await setDoc(doc(db, 'settings', 'exam'), {
+  const nextDoc: Record<string, unknown> = {
     appTitle: existingExam.appTitle?.trim() || DEFAULT_APP_TITLE,
     durationMinutes: existingExam.durationMinutes || DEFAULT_EXAM_DURATION_MINUTES,
     defaultSeeded: Boolean(existingExam.defaultSeeded),
     mathPackVersion:
       existingExam.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
     updatedAt: new Date().toISOString(),
-  });
+  };
+  if (existingExam.heroImageUrl && isValidHeroImageUrl(existingExam.heroImageUrl)) {
+    nextDoc.heroImageUrl = existingExam.heroImageUrl.trim();
+  }
+  await setDoc(doc(db, 'settings', 'exam'), nextDoc);
 }
 
 export async function verifyGuruPin(inputPin: string): Promise<boolean> {
@@ -453,14 +486,56 @@ export async function updateExamSettings(params: {
       ? (snap.data() as LegacyExamSettingsDoc)
       : null;
 
-    await setDoc(doc(db, 'settings', 'exam'), {
+    const nextDoc: Record<string, unknown> = {
       appTitle: sanitizedTitle,
       durationMinutes: sanitizedDuration,
       defaultSeeded: true,
       mathPackVersion:
         existingData?.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    if (existingData?.heroImageUrl && isValidHeroImageUrl(existingData.heroImageUrl)) {
+      nextDoc.heroImageUrl = existingData.heroImageUrl.trim();
+    }
+
+    await setDoc(doc(db, 'settings', 'exam'), nextDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateHeroImage(heroImageUrl: string | null): Promise<void> {
+  const path = 'settings/exam';
+  const trimmed = heroImageUrl?.trim() || '';
+  const shouldUseDefault = !trimmed || trimmed === DEFAULT_HERO_IMAGE_URL;
+
+  if (!shouldUseDefault && !isValidHeroImageUrl(trimmed)) {
+    throw new Error(
+      'Format gambar tidak valid atau ukurannya terlalu besar (gunakan HTTPS atau file PNG/JPG/WebP).'
+    );
+  }
+
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'exam'));
+    const existingData = snap.exists()
+      ? (snap.data() as LegacyExamSettingsDoc)
+      : null;
+
+    const nextDoc: Record<string, unknown> = {
+      appTitle: existingData?.appTitle?.trim() || DEFAULT_APP_TITLE,
+      durationMinutes:
+        existingData?.durationMinutes || DEFAULT_EXAM_DURATION_MINUTES,
+      defaultSeeded: true,
+      mathPackVersion:
+        existingData?.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (!shouldUseDefault) {
+      nextDoc.heroImageUrl = trimmed;
+    }
+
+    await setDoc(doc(db, 'settings', 'exam'), nextDoc);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -505,7 +580,7 @@ export async function importQuestionsBatch(
     > = [];
 
     if (replaceExisting) {
-      const existingSnap = await getDocs(query(collection(db, path), limit(300)));
+      const existingSnap = await getDocs(query(collection(db, path), limit(500)));
       existingSnap.docs.forEach((d) => {
         if (replaceScopeLevel) {
           const docLevel = normalizeEducationLevel(
@@ -560,8 +635,12 @@ export async function resetQuestionsToDefault(
 ): Promise<void> {
   const path = 'questions';
   try {
-    const existingSnap = await getDocs(query(collection(db, path), limit(300)));
-    const batch = writeBatch(db);
+    const existingSnap = await getDocs(query(collection(db, path), limit(500)));
+    const ops: Array<
+      | { type: 'delete'; id: string }
+      | { type: 'set'; question: CbtQuestion; orderIndex: number }
+    > = [];
+
     existingSnap.docs.forEach((d) => {
       if (level) {
         const docLevel = normalizeEducationLevel(
@@ -569,19 +648,33 @@ export async function resetQuestionsToDefault(
         );
         if (docLevel !== level) return;
       }
-      batch.delete(d.ref);
+      ops.push({ type: 'delete', id: d.id });
     });
 
-    const now = new Date().toISOString();
     const defaults = level ? getDefaultQuestionsByLevel(level) : DEFAULT_QUESTIONS;
     defaults.forEach((q, idx) => {
-      batch.set(
-        doc(db, 'questions', q.id),
-        serializeQuestionPayload(q, idx, now)
-      );
+      ops.push({ type: 'set', question: q, orderIndex: idx });
     });
 
-    await batch.commit();
+    const CHUNK_SIZE = 400;
+    const now = new Date().toISOString();
+    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+      const chunk = ops.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        const ref = doc(
+          db,
+          'questions',
+          op.type === 'delete' ? op.id : op.question.id
+        );
+        if (op.type === 'delete') {
+          batch.delete(ref);
+        } else {
+          batch.set(ref, serializeQuestionPayload(op.question, op.orderIndex, now));
+        }
+      }
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -686,11 +779,15 @@ export async function deleteResultDoc(resultId: string): Promise<void> {
 export async function clearAllResultsDocs(): Promise<void> {
   const path = 'results';
   try {
-    const snap = await getDocs(query(collection(db, path), limit(300)));
+    const snap = await getDocs(query(collection(db, path), limit(1000)));
     if (snap.empty) return;
-    const batch = writeBatch(db);
-    snap.docs.forEach((d) => batch.delete(d.ref));
-    await batch.commit();
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < snap.docs.length; i += CHUNK_SIZE) {
+      const chunk = snap.docs.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      chunk.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

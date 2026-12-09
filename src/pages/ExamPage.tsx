@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -18,8 +19,8 @@ import {
   type CbtQuestion,
   type CbtResult,
   type CompletedExamPayload,
-  type ExamReviewItem,
   type OptionLetter,
+  type StudentCompletionReceipt,
   type StudentSession,
   type TrueFalseValue,
 } from '../types/cbt';
@@ -30,6 +31,7 @@ import {
   saveLastResultPayload,
 } from '../lib/storage';
 import {
+  createSafeClientId,
   findCompletedResultByIdentity,
   submitResultAndClearSession,
   subscribeQuestions,
@@ -69,8 +71,10 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [isFinishModalOpen, setIsFinishModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   const hasSubmittedRef = useRef(false);
+  const progressTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -94,7 +98,12 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
       }
     );
 
-    return () => unsub();
+    return () => {
+      unsub();
+      if (progressTimerRef.current !== null) {
+        window.clearTimeout(progressTimerRef.current);
+      }
+    };
   }, []);
 
   const questions = useMemo(() => {
@@ -112,16 +121,36 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
     return levelMatched;
   }, [allQuestions, session]);
 
+  const scheduleProgressSync = useCallback(
+    (sessionId: string | undefined, answered: number, doubtful: number) => {
+      if (!sessionId) return;
+      if (progressTimerRef.current !== null) {
+        window.clearTimeout(progressTimerRef.current);
+      }
+      progressTimerRef.current = window.setTimeout(() => {
+        progressTimerRef.current = null;
+        void updateActiveSessionProgress(sessionId, answered, doubtful);
+      }, 1200);
+    },
+    []
+  );
+
   const submitExam = useCallback(
     async (activeSession: StudentSession, activeQuestions: CbtQuestion[]) => {
       if (hasSubmittedRef.current) return;
       hasSubmittedRef.current = true;
       setIsSubmitting(true);
+      setSubmitError('');
+
+      if (progressTimerRef.current !== null) {
+        window.clearTimeout(progressTimerRef.current);
+        progressTimerRef.current = null;
+      }
 
       const totalQuestions = activeQuestions.length;
       let correctCount = 0;
 
-      const review: ExamReviewItem[] = activeQuestions.map((q) => {
+      for (const q of activeQuestions) {
         const isTf =
           q.questionType === 'true_false_table' &&
           Boolean(q.statements?.length);
@@ -149,24 +178,7 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
             : selectedAnswer === q.correctAnswer;
 
         if (isCorrect) correctCount += 1;
-
-        return {
-          questionId: q.id,
-          question: q.question,
-          questionHtml: q.questionHtml,
-          questionType: q.questionType,
-          subject: q.subject,
-          options: q.options,
-          optionsHtml: q.optionsHtml,
-          selectedAnswer,
-          selectedAnswers,
-          correctAnswer: q.correctAnswer,
-          correctAnswers: isMulti ? expectedMulti : undefined,
-          statements: q.statements,
-          selectedTrueFalse,
-          isCorrect,
-        };
-      });
+      }
 
       const wrongCount = totalQuestions - correctCount;
       const score =
@@ -180,8 +192,10 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
           : activeSession.selectedSubject;
 
       const sessionLevel = normalizeEducationLevel(activeSession.level);
+      const submittedAt = new Date().toISOString();
+      const resultId = createSafeClientId('res');
       const result: CbtResult = {
-        id: `res-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: resultId,
         level: sessionLevel,
         studentName: activeSession.studentName,
         schoolName: activeSession.schoolName,
@@ -191,13 +205,20 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
         correctCount,
         wrongCount,
         totalQuestions,
-        submittedAt: new Date().toISOString(),
+        submittedAt,
       };
 
-      const payload: CompletedExamPayload = {
-        result,
-        review,
+      const receipt: StudentCompletionReceipt = {
+        id: resultId,
+        level: sessionLevel,
+        studentName: activeSession.studentName,
+        schoolName: activeSession.schoolName,
+        subject: subjectLabel,
+        totalQuestions,
+        submittedAt,
       };
+
+      const payload: CompletedExamPayload = { receipt };
 
       try {
         const existing = await findCompletedResultByIdentity(
@@ -213,6 +234,10 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
       } catch {
         hasSubmittedRef.current = false;
         setIsSubmitting(false);
+        setIsFinishModalOpen(false);
+        setSubmitError(
+          'Gagal mengirim jawaban karena koneksi internet sedang padat atau terputus. Jawabanmu masih aman tersimpan di perangkat ini — silakan klik "Coba Kirim Ulang" atau tekan "Selesai Ujian".'
+        );
       }
     },
     [onNavigate]
@@ -312,13 +337,7 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
     const nextDoubtful = questions.filter((q) =>
       Boolean(updated.doubtful[q.id])
     ).length;
-    if (session.sessionId) {
-      void updateActiveSessionProgress(
-        session.sessionId,
-        nextAnswered,
-        nextDoubtful
-      );
-    }
+    scheduleProgressSync(session.sessionId, nextAnswered, nextDoubtful);
   };
 
   const handleToggleMultiOption = (letter: OptionLetter) => {
@@ -344,13 +363,7 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
     const nextDoubtful = questions.filter((q) =>
       Boolean(updated.doubtful[q.id])
     ).length;
-    if (session.sessionId) {
-      void updateActiveSessionProgress(
-        session.sessionId,
-        nextAnswered,
-        nextDoubtful
-      );
-    }
+    scheduleProgressSync(session.sessionId, nextAnswered, nextDoubtful);
   };
 
   const handleSelectTrueFalse = (rowIdx: number, value: TrueFalseValue) => {
@@ -374,13 +387,7 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
     const nextDoubtful = questions.filter((q) =>
       Boolean(updated.doubtful[q.id])
     ).length;
-    if (session.sessionId) {
-      void updateActiveSessionProgress(
-        session.sessionId,
-        nextAnswered,
-        nextDoubtful
-      );
-    }
+    scheduleProgressSync(session.sessionId, nextAnswered, nextDoubtful);
   };
 
   const handleToggleDoubtful = () => {
@@ -401,13 +408,7 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
     const nextDoubtful = questions.filter((q) =>
       Boolean(updated.doubtful[q.id])
     ).length;
-    if (session.sessionId) {
-      void updateActiveSessionProgress(
-        session.sessionId,
-        nextAnswered,
-        nextDoubtful
-      );
-    }
+    scheduleProgressSync(session.sessionId, nextAnswered, nextDoubtful);
   };
 
   const isLastQuestion = safeIndex === questions.length - 1;
@@ -462,6 +463,32 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
 
       {/* Main Workspace */}
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+        {submitError && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-900 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircle
+                className="mt-0.5 h-5 w-5 shrink-0 text-rose-600"
+                aria-hidden="true"
+              />
+              <p className="text-sm font-medium leading-relaxed">
+                {submitError}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void submitExam(session, questions)}
+              className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-rose-700 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+              <span>{isSubmitting ? 'Mengirim...' : 'Coba Kirim Ulang'}</span>
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">
           {/* Left: Question Stage */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8 lg:col-span-8">

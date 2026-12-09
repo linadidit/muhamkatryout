@@ -85,6 +85,12 @@
         "mathPackVersion": {
           "type": "number"
         },
+        "heroImageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 450000,
+          "description": "URL atau data gambar sampul beranda yang dapat diubah dari Panel Guru."
+        },
         "updatedAt": {
           "type": "string",
           "maxLength": 64

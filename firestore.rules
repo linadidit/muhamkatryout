@@ -85,9 +85,19 @@ service cloud.firestore {
 
     function isValidSettings(data) {
       return data.keys().hasAll(['durationMinutes', 'defaultSeeded', 'updatedAt'])
-        && data.keys().hasOnly(['appTitle', 'durationMinutes', 'guruPin', 'defaultSeeded', 'mathPackVersion', 'updatedAt'])
+        && data.keys().hasOnly(['appTitle', 'durationMinutes', 'guruPin', 'heroImageUrl', 'defaultSeeded', 'mathPackVersion', 'updatedAt'])
         && (!('appTitle' in data) || isNonEmptyString(data.appTitle, 100))
         && (!('guruPin' in data) || (data.guruPin is string && data.guruPin.size() >= 4 && data.guruPin.size() <= 20))
+        && (!('heroImageUrl' in data) || (
+          data.heroImageUrl is string
+          && data.heroImageUrl.size() >= 1
+          && data.heroImageUrl.size() <= 450000
+          && (
+            data.heroImageUrl.matches('^https://.*')
+            || data.heroImageUrl.matches('^/[a-zA-Z0-9_./\\-]+$')
+            || data.heroImageUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
+          )
+        ))
         && (!('mathPackVersion' in data) || (data.mathPackVersion is number && data.mathPackVersion >= 1 && data.mathPackVersion <= 100))
         && data.durationMinutes is number
         && data.durationMinutes >= 1

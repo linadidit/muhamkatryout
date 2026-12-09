@@ -59,6 +59,7 @@ export interface CbtResult {
 export interface CbtSettings {
   appTitle?: string;
   durationMinutes: number;
+  heroImageUrl?: string;
   defaultSeeded: boolean;
   mathPackVersion?: number;
   updatedAt: string;
@@ -113,9 +114,23 @@ export interface ExamReviewItem {
   isCorrect: boolean;
 }
 
+export interface StudentCompletionReceipt {
+  id: string;
+  level?: EducationLevel;
+  studentName: string;
+  schoolName: string;
+  subject: string;
+  totalQuestions: number;
+  submittedAt: string;
+}
+
 export interface CompletedExamPayload {
-  result: CbtResult;
-  review: ExamReviewItem[];
+  receipt?: StudentCompletionReceipt;
+  result?: Partial<CbtResult> &
+    Pick<
+      CbtResult,
+      'studentName' | 'schoolName' | 'subject' | 'totalQuestions' | 'submittedAt'
+    >;
 }
 
 export type AppRoute = '/' | '/exam' | '/result' | '/guru';

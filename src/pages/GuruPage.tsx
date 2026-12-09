@@ -12,7 +12,9 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Image as ImageIcon,
   KeyRound,
+  Link2,
   Lock,
   Plus,
   RotateCcw,
@@ -47,13 +49,16 @@ import {
 import {
   DEFAULT_APP_TITLE,
   DEFAULT_EXAM_DURATION_MINUTES,
+  DEFAULT_HERO_IMAGE_URL,
   clearAllResultsDocs,
   deleteActiveSessionDoc,
   deleteQuestionDoc,
   deleteResultDoc,
   ensureDefaultExamData,
   importQuestionsBatch,
+  isValidHeroImageUrl,
   resetQuestionsToDefault,
+  sanitizeHeroImageUrl,
   seedStarterQuestionsForLevel,
   subscribeActiveSessions,
   subscribeExamSettings,
@@ -61,6 +66,7 @@ import {
   subscribeResults,
   updateExamSettings,
   updateGuruPin,
+  updateHeroImage,
   upsertQuestion,
   verifyGuruPin,
 } from '../lib/firestoreSync';
@@ -99,6 +105,79 @@ const SMP_SUBJECTS = [
 
 type GuruTab = 'questions' | 'live' | 'results';
 
+const MAX_HERO_DATA_URL_LENGTH = 380_000;
+
+async function compressHeroImageToDataUrl(file: File): Promise<string> {
+  const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+  if (!allowedTypes.includes(file.type.toLowerCase())) {
+    throw new Error('Format gambar harus PNG, JPG, JPEG, atau WebP.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('File gambar tidak dapat dibaca.'));
+      el.src = objectUrl;
+    });
+
+    const maxWidth = 1000;
+    const maxHeight = 750;
+    const baseScale = Math.min(
+      1,
+      maxWidth / Math.max(1, img.naturalWidth),
+      maxHeight / Math.max(1, img.naturalHeight)
+    );
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Browser tidak mendukung pengolahan gambar.');
+    }
+
+    const scaleSteps = [1, 0.85, 0.7, 0.55];
+    const qualitySteps = [0.85, 0.75, 0.65, 0.52];
+
+    for (const scaleFactor of scaleSteps) {
+      const targetWidth = Math.max(
+        1,
+        Math.round(img.naturalWidth * baseScale * scaleFactor)
+      );
+      const targetHeight = Math.max(
+        1,
+        Math.round(img.naturalHeight * baseScale * scaleFactor)
+      );
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, targetWidth, targetHeight);
+      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+      for (const quality of qualitySteps) {
+        const jpegUrl = canvas.toDataURL('image/jpeg', quality);
+        if (jpegUrl.length <= MAX_HERO_DATA_URL_LENGTH) {
+          return jpegUrl;
+        }
+        const webpUrl = canvas.toDataURL('image/webp', quality);
+        if (
+          webpUrl.startsWith('data:image/webp;base64,') &&
+          webpUrl.length <= MAX_HERO_DATA_URL_LENGTH
+        ) {
+          return webpUrl;
+        }
+      }
+    }
+
+    throw new Error(
+      'Ukuran gambar terlalu besar untuk disimpan. Gunakan gambar dengan resolusi lebih kecil.'
+    );
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function GuruPage({ onNavigate }: GuruPageProps) {
   const [mounted, setMounted] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
@@ -124,6 +203,15 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [durationError, setDurationError] = useState('');
   const [durationFeedback, setDurationFeedback] = useState('');
   const [savingDuration, setSavingDuration] = useState(false);
+
+  // Hero image settings
+  const [heroImageUrl, setHeroImageUrl] = useState<string>(
+    DEFAULT_HERO_IMAGE_URL
+  );
+  const [heroUrlInput, setHeroUrlInput] = useState('');
+  const [savingHeroImage, setSavingHeroImage] = useState(false);
+  const [heroImageError, setHeroImageError] = useState('');
+  const [heroImageFeedback, setHeroImageFeedback] = useState('');
 
   // Change PIN form state
   const [oldPinInput, setOldPinInput] = useState('');
@@ -203,6 +291,11 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       setTitleInput(nextTitle);
       setSavedDuration(settings.durationMinutes);
       setDurationInput(String(settings.durationMinutes));
+      const nextHero = sanitizeHeroImageUrl(settings.heroImageUrl);
+      setHeroImageUrl(nextHero);
+      setHeroUrlInput(
+        nextHero.startsWith('https://') ? nextHero : ''
+      );
     });
     const unsubSessions = subscribeActiveSessions((sessions) => {
       setActiveSessions(sessions);
@@ -281,6 +374,84 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       );
     } finally {
       setSavingDuration(false);
+    }
+  };
+
+  const handleHeroImageFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setSavingHeroImage(true);
+    setHeroImageError('');
+    setHeroImageFeedback('');
+    try {
+      const compressedDataUrl = await compressHeroImageToDataUrl(file);
+      await updateHeroImage(compressedDataUrl);
+      setHeroImageUrl(compressedDataUrl);
+      setHeroUrlInput('');
+      setHeroImageFeedback(
+        'Gambar halaman awal berhasil diperbarui dan tersinkron ke semua perangkat.'
+      );
+      window.setTimeout(() => setHeroImageFeedback(''), 3500);
+    } catch (error) {
+      setHeroImageError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal mengunggah gambar. Pastikan format PNG, JPG, atau WebP.'
+      );
+    } finally {
+      setSavingHeroImage(false);
+    }
+  };
+
+  const handleSaveHeroImageUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = heroUrlInput.trim();
+    if (!trimmed.startsWith('https://') || !isValidHeroImageUrl(trimmed)) {
+      setHeroImageError(
+        'Masukkan URL gambar yang valid dan diawali https:// (maksimal 450 karakter KB).'
+      );
+      return;
+    }
+
+    setSavingHeroImage(true);
+    setHeroImageError('');
+    setHeroImageFeedback('');
+    try {
+      await updateHeroImage(trimmed);
+      setHeroImageUrl(trimmed);
+      setHeroImageFeedback(
+        'URL gambar halaman awal berhasil disimpan ke semua perangkat.'
+      );
+      window.setTimeout(() => setHeroImageFeedback(''), 3500);
+    } catch {
+      setHeroImageError(
+        'Gagal menyimpan URL gambar. Periksa koneksi internet Anda.'
+      );
+    } finally {
+      setSavingHeroImage(false);
+    }
+  };
+
+  const handleResetHeroImage = async () => {
+    setSavingHeroImage(true);
+    setHeroImageError('');
+    setHeroImageFeedback('');
+    try {
+      await updateHeroImage(null);
+      setHeroImageUrl(DEFAULT_HERO_IMAGE_URL);
+      setHeroUrlInput('');
+      setHeroImageFeedback('Gambar halaman awal dikembalikan ke bawaan.');
+      window.setTimeout(() => setHeroImageFeedback(''), 3500);
+    } catch {
+      setHeroImageError(
+        'Gagal mengembalikan gambar bawaan. Periksa koneksi internet Anda.'
+      );
+    } finally {
+      setSavingHeroImage(false);
     }
   };
 
@@ -990,6 +1161,129 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                   role="status"
                 >
                   {durationFeedback}
+                </p>
+              )}
+            </section>
+
+            {/* Hero Image Customizer Card */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700">
+                  <ImageIcon className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900">
+                    Gambar Halaman Awal
+                  </h2>
+                  <p className="text-sm text-slate-600">
+                    Ganti ilustrasi sampul di halaman awal siswa dengan mengunggah
+                    gambar (PNG/JPG/WebP) atau menempelkan tautan HTTPS.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-12 md:items-center">
+                <div className="md:col-span-5">
+                  <div className="aspect-4/3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                    <img
+                      src={heroImageUrl}
+                      alt="Pratinjau gambar halaman awal ujian"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-4 md:col-span-7">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label
+                      htmlFor="hero-image-upload"
+                      className={`inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-sky-700 whitespace-nowrap shrink-0 ${
+                        savingHeroImage ? 'pointer-events-none opacity-60' : ''
+                      }`}
+                    >
+                      <Upload className="h-4 w-4" aria-hidden="true" />
+                      <span>
+                        {savingHeroImage ? 'Mengunggah...' : 'Upload Gambar Baru'}
+                      </span>
+                    </label>
+                    <input
+                      id="hero-image-upload"
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                      disabled={savingHeroImage}
+                      onChange={(e) => void handleHeroImageFileChange(e)}
+                      className="sr-only"
+                    />
+
+                    {heroImageUrl !== DEFAULT_HERO_IMAGE_URL && (
+                      <button
+                        type="button"
+                        disabled={savingHeroImage}
+                        onClick={() => void handleResetHeroImage()}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                        <span>Kembalikan Gambar Bawaan</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={(e) => void handleSaveHeroImageUrl(e)}
+                    className="space-y-1.5"
+                  >
+                    <label
+                      htmlFor="hero-image-url-input"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Atau Gunakan Tautan Gambar (HTTPS)
+                    </label>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <div className="relative flex-1">
+                        <Link2
+                          className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                          aria-hidden="true"
+                        />
+                        <input
+                          id="hero-image-url-input"
+                          type="url"
+                          value={heroUrlInput}
+                          onChange={(e) => {
+                            setHeroUrlInput(e.target.value);
+                            if (heroImageError) setHeroImageError('');
+                          }}
+                          placeholder="https://contoh.com/gambar-sekolah.jpg"
+                          className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3.5 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={savingHeroImage || !heroUrlInput.trim()}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-900 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        <span>Terapkan URL</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <p className="text-xs text-slate-500">
+                    Gambar yang diunggah otomatis diperkecil agar cepat dimuat
+                    di perangkat siswa.
+                  </p>
+                </div>
+              </div>
+
+              {heroImageError && (
+                <p className="mt-3 text-sm font-medium text-rose-600" role="alert">
+                  {heroImageError}
+                </p>
+              )}
+              {heroImageFeedback && (
+                <p
+                  className="mt-3 text-sm font-medium text-emerald-700"
+                  role="status"
+                >
+                  {heroImageFeedback}
                 </p>
               )}
             </section>

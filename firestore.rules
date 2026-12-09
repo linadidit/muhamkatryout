@@ -93,9 +93,14 @@ service cloud.firestore {
           && data.heroImageUrl.size() >= 1
           && data.heroImageUrl.size() <= 450000
           && (
-            data.heroImageUrl.matches('^https://.*')
-            || data.heroImageUrl.matches('^/[a-zA-Z0-9_./\\-]+$')
-            || data.heroImageUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
+            (data.heroImageUrl.size() <= 2048 && data.heroImageUrl.matches('^https://.*'))
+            || (data.heroImageUrl.size() <= 512 && data.heroImageUrl.matches('^/[a-zA-Z0-9_./\\-]+$'))
+            || (data.heroImageUrl.size() >= 30 && (
+              data.heroImageUrl[0:22] == 'data:image/png;base64,'
+              || data.heroImageUrl[0:22] == 'data:image/jpg;base64,'
+              || data.heroImageUrl[0:23] == 'data:image/jpeg;base64,'
+              || data.heroImageUrl[0:23] == 'data:image/webp;base64,'
+            ))
           )
         ))
         && (!('mathPackVersion' in data) || (data.mathPackVersion is number && data.mathPackVersion >= 1 && data.mathPackVersion <= 100))

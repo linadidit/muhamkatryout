@@ -410,9 +410,9 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const handleSaveHeroImageUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = heroUrlInput.trim();
-    if (!trimmed.startsWith('https://') || !isValidHeroImageUrl(trimmed)) {
+    if (!/^https:\/\/.+/i.test(trimmed) || !isValidHeroImageUrl(trimmed)) {
       setHeroImageError(
-        'Masukkan URL gambar yang valid dan diawali https:// (maksimal 450 karakter KB).'
+        'Masukkan URL gambar yang valid dan diawali https:// (maksimal 2.048 karakter).'
       );
       return;
     }
@@ -421,15 +421,30 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     setHeroImageError('');
     setHeroImageFeedback('');
     try {
+      await new Promise<void>((resolve, reject) => {
+        const probe = new Image();
+        probe.referrerPolicy = 'no-referrer';
+        probe.onload = () => resolve();
+        probe.onerror = () =>
+          reject(
+            new Error(
+              'Tautan tersebut tidak dapat dimuat sebagai gambar. Pastikan tautan mengarah langsung ke file gambar (JPG/PNG/WebP).'
+            )
+          );
+        probe.src = trimmed;
+      });
+
       await updateHeroImage(trimmed);
       setHeroImageUrl(trimmed);
       setHeroImageFeedback(
         'URL gambar halaman awal berhasil disimpan ke semua perangkat.'
       );
       window.setTimeout(() => setHeroImageFeedback(''), 3500);
-    } catch {
+    } catch (error) {
       setHeroImageError(
-        'Gagal menyimpan URL gambar. Periksa koneksi internet Anda.'
+        error instanceof Error
+          ? error.message
+          : 'Gagal menyimpan URL gambar. Periksa koneksi internet Anda.'
       );
     } finally {
       setSavingHeroImage(false);
@@ -1188,6 +1203,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                     <img
                       src={heroImageUrl}
                       alt="Pratinjau gambar halaman awal ujian"
+                      referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
                     />
                   </div>
@@ -1274,17 +1290,20 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
               </div>
 
               {heroImageError && (
-                <p className="mt-3 text-sm font-medium text-rose-600" role="alert">
+                <div
+                  role="alert"
+                  className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-medium text-rose-700"
+                >
                   {heroImageError}
-                </p>
+                </div>
               )}
               {heroImageFeedback && (
-                <p
-                  className="mt-3 text-sm font-medium text-emerald-700"
+                <div
                   role="status"
+                  className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-700"
                 >
                   {heroImageFeedback}
-                </p>
+                </div>
               )}
             </section>
 

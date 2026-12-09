@@ -1,8 +1,10 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -14,6 +16,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import defaultHeroImageAsset from '../assets/images/cbt_sd_hero_illustration_1796615167725.jpg';
 import {
   DEFAULT_QUESTIONS,
   getDefaultQuestionsByLevel,
@@ -33,15 +36,14 @@ export const DEFAULT_EXAM_DURATION_MINUTES = 30;
 export const DEFAULT_APP_TITLE = 'Ujian Pintar';
 export const DEFAULT_GURU_PIN = '1234';
 export const CURRENT_MATH_PACK_VERSION = 5;
-export const DEFAULT_HERO_IMAGE_URL =
-  '/src/assets/images/cbt_sd_hero_illustration_1796615167725.jpg';
+export const DEFAULT_HERO_IMAGE_URL = defaultHeroImageAsset;
 
 export function isValidHeroImageUrl(url?: string | null): boolean {
   const trimmed = url?.trim() || '';
   if (!trimmed || trimmed.length > 450000) return false;
   return (
-    /^https:\/\/.+/i.test(trimmed) ||
-    /^\/[a-zA-Z0-9_./-]+$/.test(trimmed) ||
+    (trimmed.length <= 2048 && /^https:\/\/.+/i.test(trimmed)) ||
+    (trimmed.length <= 512 && /^\/[a-zA-Z0-9_./-]+$/.test(trimmed)) ||
     /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
   );
 }
@@ -230,7 +232,14 @@ export async function ensureDefaultExamData(): Promise<void> {
   initPromise = (async () => {
     const settingsRef = doc(db, 'settings', 'exam');
     try {
-      const settingsSnap = await getDoc(settingsRef);
+      let settingsSnap = await getDoc(settingsRef);
+      if (!settingsSnap.exists()) {
+        try {
+          settingsSnap = await getDocFromServer(settingsRef);
+        } catch {
+          // Proceed with cache state if server check fails
+        }
+      }
       const now = new Date().toISOString();
 
       if (!settingsSnap.exists()) {
@@ -480,11 +489,25 @@ export async function updateExamSettings(params: {
     Math.max(1, Math.round(params.durationMinutes))
   );
   const path = 'settings/exam';
+  const settingsRef = doc(db, 'settings', 'exam');
   try {
-    const snap = await getDoc(doc(db, 'settings', 'exam'));
+    const snap = await getDoc(settingsRef);
     const existingData = snap.exists()
       ? (snap.data() as LegacyExamSettingsDoc)
       : null;
+    const now = new Date().toISOString();
+
+    if (snap.exists() && existingData && !('guruPin' in existingData)) {
+      await updateDoc(settingsRef, {
+        appTitle: sanitizedTitle,
+        durationMinutes: sanitizedDuration,
+        defaultSeeded: true,
+        mathPackVersion:
+          existingData.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
+        updatedAt: now,
+      });
+      return;
+    }
 
     const nextDoc: Record<string, unknown> = {
       appTitle: sanitizedTitle,
@@ -492,13 +515,16 @@ export async function updateExamSettings(params: {
       defaultSeeded: true,
       mathPackVersion:
         existingData?.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
     };
-    if (existingData?.heroImageUrl && isValidHeroImageUrl(existingData.heroImageUrl)) {
+    if (
+      existingData?.heroImageUrl &&
+      isValidHeroImageUrl(existingData.heroImageUrl)
+    ) {
       nextDoc.heroImageUrl = existingData.heroImageUrl.trim();
     }
 
-    await setDoc(doc(db, 'settings', 'exam'), nextDoc);
+    await setDoc(settingsRef, nextDoc);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -515,27 +541,48 @@ export async function updateHeroImage(heroImageUrl: string | null): Promise<void
     );
   }
 
+  const settingsRef = doc(db, 'settings', 'exam');
   try {
-    const snap = await getDoc(doc(db, 'settings', 'exam'));
+    const snap = await getDoc(settingsRef);
     const existingData = snap.exists()
       ? (snap.data() as LegacyExamSettingsDoc)
       : null;
+    const now = new Date().toISOString();
 
-    const nextDoc: Record<string, unknown> = {
-      appTitle: existingData?.appTitle?.trim() || DEFAULT_APP_TITLE,
-      durationMinutes:
-        existingData?.durationMinutes || DEFAULT_EXAM_DURATION_MINUTES,
-      defaultSeeded: true,
-      mathPackVersion:
-        existingData?.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
-      updatedAt: new Date().toISOString(),
-    };
+    if (snap.exists() && existingData && !('guruPin' in existingData)) {
+      await updateDoc(settingsRef, {
+        heroImageUrl: shouldUseDefault ? deleteField() : trimmed,
+        updatedAt: now,
+      });
+    } else {
+      const nextDoc: Record<string, unknown> = {
+        appTitle: existingData?.appTitle?.trim() || DEFAULT_APP_TITLE,
+        durationMinutes:
+          existingData?.durationMinutes || DEFAULT_EXAM_DURATION_MINUTES,
+        defaultSeeded: true,
+        mathPackVersion:
+          existingData?.mathPackVersion ?? CURRENT_MATH_PACK_VERSION,
+        updatedAt: now,
+      };
 
-    if (!shouldUseDefault) {
-      nextDoc.heroImageUrl = trimmed;
+      if (!shouldUseDefault) {
+        nextDoc.heroImageUrl = trimmed;
+      }
+
+      await setDoc(settingsRef, nextDoc);
     }
 
-    await setDoc(doc(db, 'settings', 'exam'), nextDoc);
+    if (!shouldUseDefault) {
+      const verifySnap = await getDocFromServer(settingsRef);
+      const savedHero = verifySnap.exists()
+        ? (verifySnap.data() as CbtSettings).heroImageUrl
+        : undefined;
+      if (!savedHero || savedHero.trim() !== trimmed) {
+        throw new Error(
+          'Gambar belum tersimpan di server. Silakan coba lagi atau gunakan ukuran gambar lebih kecil.'
+        );
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

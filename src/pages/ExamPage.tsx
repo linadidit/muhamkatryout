@@ -223,7 +223,9 @@ export function ExamPage({ onNavigate }: ExamPageProps) {
       try {
         const existing = await findCompletedResultByIdentity(
           activeSession.studentName,
-          activeSession.schoolName
+          activeSession.schoolName,
+          subjectLabel,
+          sessionLevel
         );
         if (!existing) {
           await submitResultAndClearSession(result, activeSession.sessionId);

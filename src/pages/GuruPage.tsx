@@ -260,6 +260,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
   const [resultLevelFilter, setResultLevelFilter] = useState<
     'ALL' | EducationLevel
   >('ALL');
+  const [resultSubjectFilter, setResultSubjectFilter] = useState('ALL');
 
   // Confirmation dialogs
   const [deleteQuestionTarget, setDeleteQuestionTarget] =
@@ -811,6 +812,7 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     await clearAllResultsDocs();
     setSchoolFilter('ALL');
     setResultLevelFilter('ALL');
+    setResultSubjectFilter('ALL');
     setSearchQuery('');
   };
 
@@ -870,6 +872,14 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
     [results]
   );
 
+  const uniqueResultSubjects = useMemo(
+    () =>
+      Array.from(
+        new Set(results.map((r) => r.subject || 'Semua Mata Pelajaran'))
+      ).sort((a, b) => a.localeCompare(b, 'id')),
+    [results]
+  );
+
   const filteredResults = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return results.filter((r) => {
@@ -878,14 +888,23 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
         normalizeEducationLevel(r.level) === resultLevelFilter;
       const matchesSchool =
         schoolFilter === 'ALL' || r.schoolName === schoolFilter;
+      const matchesSubject =
+        resultSubjectFilter === 'ALL' ||
+        (r.subject || 'Semua Mata Pelajaran') === resultSubjectFilter;
       const matchesSearch =
         !query ||
         r.studentName.toLowerCase().includes(query) ||
         r.schoolName.toLowerCase().includes(query) ||
         (r.subject || '').toLowerCase().includes(query);
-      return matchesLevel && matchesSchool && matchesSearch;
+      return matchesLevel && matchesSchool && matchesSubject && matchesSearch;
     });
-  }, [results, resultLevelFilter, schoolFilter, searchQuery]);
+  }, [
+    results,
+    resultLevelFilter,
+    schoolFilter,
+    resultSubjectFilter,
+    searchQuery,
+  ]);
 
   if (!mounted) {
     return (
@@ -2301,6 +2320,20 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
                     </option>
                   ))}
                 </select>
+
+                <select
+                  aria-label="Filter berdasarkan mata pelajaran"
+                  value={resultSubjectFilter}
+                  onChange={(e) => setResultSubjectFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                >
+                  <option value="ALL">Semua Mata Pelajaran</option>
+                  {uniqueResultSubjects.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {subj}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -2337,9 +2370,10 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
             </div>
 
             <p className="text-xs text-slate-500">
-              Catatan: Peserta yang sudah selesai ujian tidak dapat mengulangi
-              ujian di perangkat mana pun kecuali data nilainya dihapus terlebih
-              dahulu di tabel ini.
+              Catatan: Peserta yang sudah selesai pada suatu mata pelajaran tidak
+              dapat mengulangi mata pelajaran tersebut kecuali datanya dihapus di
+              tabel ini, namun tetap dapat langsung mengerjakan mata pelajaran
+              lain.
             </p>
 
             {/* Responsive Results Table */}
@@ -2495,10 +2529,10 @@ export function GuruPage({ onNavigate }: GuruPageProps) {
       {/* Confirm Delete Single Student Result */}
       <ConfirmModal
         isOpen={Boolean(deleteResultTarget)}
-        title="Hapus Data Peserta Ini?"
+        title="Hapus Data Nilai Mata Pelajaran Ini?"
         description={
           deleteResultTarget
-            ? `Data nilai milik "${deleteResultTarget.studentName}" (${deleteResultTarget.schoolName}) akan dihapus. Setelah dihapus, peserta tersebut dapat mengikuti ujian kembali dari perangkat mana pun.`
+            ? `Data nilai mata pelajaran "${deleteResultTarget.subject}" milik "${deleteResultTarget.studentName}" (${deleteResultTarget.schoolName}) akan dihapus. Setelah dihapus, peserta dapat mengerjakan ulang mata pelajaran tersebut, sedangkan nilai mata pelajaran lainnya tetap tersimpan.`
             : ''
         }
         confirmLabel="Ya, Hapus Data"

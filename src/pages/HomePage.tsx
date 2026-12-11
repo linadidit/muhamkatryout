@@ -62,7 +62,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const [selectedLevel, setSelectedLevel] = useState<EducationLevel>('SD/MI');
   const [studentName, setStudentName] = useState('');
   const [schoolName, setSchoolName] = useState('');
-  const [selectedSubject, setSelectedSubject] = useState<string>(ALL_SUBJECTS_VALUE);
+  const [selectedSubject, setSelectedSubject] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{
     studentName?: string;
@@ -141,17 +141,20 @@ export function HomePage({ onNavigate }: HomePageProps) {
   }, [levelQuestions]);
 
   useEffect(() => {
-    if (subjectStats.length === 1) {
+    if (subjectStats.length === 0) {
+      if (selectedSubject !== '') {
+        setSelectedSubject('');
+      }
+      return;
+    }
+
+    if (!subjectStats.some((s) => s.name === selectedSubject)) {
       setSelectedSubject(subjectStats[0].name);
-    } else if (
-      selectedSubject !== ALL_SUBJECTS_VALUE &&
-      !subjectStats.some((s) => s.name === selectedSubject)
-    ) {
-      setSelectedSubject(ALL_SUBJECTS_VALUE);
     }
   }, [subjectStats, selectedSubject]);
 
   const selectedQuestionsCount = useMemo(() => {
+    if (!selectedSubject) return 0;
     if (selectedSubject === ALL_SUBJECTS_VALUE) return levelQuestions.length;
     return levelQuestions.filter((q) => q.subject === selectedSubject).length;
   }, [levelQuestions, selectedSubject]);
@@ -159,8 +162,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const selectedSubjectLabel =
     levelQuestions.length === 0
       ? 'Belum Ada Soal'
-      : selectedSubject === ALL_SUBJECTS_VALUE
-        ? 'Semua Mata Pelajaran'
+      : !selectedSubject || selectedSubject === ALL_SUBJECTS_VALUE
+        ? 'Pilih Mata Pelajaran'
         : selectedSubject;
 
   const handleOpenGuru = () => {
@@ -209,11 +212,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
     try {
       const existingResult = await findCompletedResultByIdentity(
         trimmedName,
-        trimmedSchool
+        trimmedSchool,
+        selectedSubject,
+        selectedLevel
       );
       if (existingResult) {
         setErrors({
-          general: `Peserta "${existingResult.studentName}" dari "${existingResult.schoolName}" sudah pernah mengikuti ujian dan tidak dapat mengulangi ujian lagi, kecuali data sebelumnya telah dihapus oleh guru.`,
+          general: `Peserta "${existingResult.studentName}" dari "${existingResult.schoolName}" sudah menyelesaikan ujian mata pelajaran "${selectedSubject}" (${selectedLevel}) dan tidak dapat mengulangi mata pelajaran ini, kecuali data hasil tersebut dihapus oleh guru. Anda tetap dapat memilih mata pelajaran lain.`,
         });
         setSubmitting(false);
         return;
@@ -395,8 +400,12 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       {activeSession.studentName}
                     </span>{' '}
                     ({activeSession.schoolName} ·{' '}
-                    {normalizeEducationLevel(activeSession.level)}) belum
-                    menyelesaikan ujian.
+                    {normalizeEducationLevel(activeSession.level)}
+                    {activeSession.selectedSubject &&
+                    activeSession.selectedSubject !== ALL_SUBJECTS_VALUE
+                      ? ` · ${activeSession.selectedSubject}`
+                      : ''}
+                    ) belum menyelesaikan ujian.
                   </p>
                   <div className="mt-3 flex flex-wrap items-center gap-2.5">
                     <button
@@ -597,26 +606,19 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       className="w-full rounded-xl border border-slate-300 bg-white py-3.5 pr-4 pl-11 text-base font-medium text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20 disabled:bg-slate-100"
                     >
                       {loadingSync ? (
-                        <option value={ALL_SUBJECTS_VALUE}>
+                        <option value="">
                           Memuat daftar mata pelajaran...
                         </option>
                       ) : levelQuestions.length === 0 ? (
-                        <option value={ALL_SUBJECTS_VALUE}>
+                        <option value="">
                           Belum ada soal {selectedLevel} — hubungi guru
                         </option>
                       ) : (
-                        <>
-                          {subjectStats.length > 1 && (
-                            <option value={ALL_SUBJECTS_VALUE}>
-                              Semua Mata Pelajaran ({levelQuestions.length} Soal)
-                            </option>
-                          )}
-                          {subjectStats.map((sub) => (
-                            <option key={sub.name} value={sub.name}>
-                              {sub.name} ({sub.count} Soal)
-                            </option>
-                          ))}
-                        </>
+                        subjectStats.map((sub) => (
+                          <option key={sub.name} value={sub.name}>
+                            {sub.name} ({sub.count} Soal)
+                          </option>
+                        ))
                       )}
                     </select>
                   </div>
@@ -649,8 +651,9 @@ export function HomePage({ onNavigate }: HomePageProps) {
               </form>
 
               <p className="mt-5 text-center text-xs leading-relaxed text-slate-500">
-                Waktu ujian berjalan otomatis selama {durationMinutes} menit dan
-                setiap peserta hanya dapat mengikuti ujian satu kali.
+                Waktu ujian berjalan otomatis selama {durationMinutes} menit.
+                Setiap mata pelajaran hanya dapat dikerjakan satu kali, dan
+                siswa dapat langsung mengerjakan mata pelajaran lainnya.
               </p>
             </div>
           </section>

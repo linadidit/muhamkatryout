@@ -22,6 +22,7 @@ import {
   getDefaultQuestionsByLevel,
 } from '../data/defaultQuestions';
 import {
+  ALL_SUBJECTS_VALUE,
   OPTION_LETTERS,
   normalizeEducationLevel,
   type ActiveExamSession,
@@ -727,24 +728,61 @@ export async function resetQuestionsToDefault(
   }
 }
 
-export async function findCompletedResultByIdentity(
+export function normalizeSubjectKey(subject?: string | null): string {
+  const trimmed = (subject || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!trimmed || trimmed === ALL_SUBJECTS_VALUE.toLowerCase()) {
+    return 'semua mata pelajaran';
+  }
+  return trimmed;
+}
+
+export async function findCompletedResultsByIdentity(
   studentName: string,
   schoolName: string
-): Promise<CbtResult | null> {
+): Promise<CbtResult[]> {
   const identityKey = makeIdentityKey(studentName, schoolName);
   const path = 'results';
   try {
     const q = query(
       collection(db, path),
       where('identityKey', '==', identityKey),
-      limit(1)
+      limit(50)
     );
     const snap = await getDocs(q);
-    if (snap.empty) return null;
-    return snap.docs[0].data() as CbtResult;
+    if (snap.empty) return [];
+    return snap.docs.map((d) => d.data() as CbtResult);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export async function findCompletedResultByIdentity(
+  studentName: string,
+  schoolName: string,
+  subject?: string,
+  level?: EducationLevel
+): Promise<CbtResult | null> {
+  const list = await findCompletedResultsByIdentity(studentName, schoolName);
+  if (list.length === 0) return null;
+
+  if (!subject) {
+    return list[0];
+  }
+
+  const targetSubjectKey = normalizeSubjectKey(
+    subject === ALL_SUBJECTS_VALUE ? 'Semua Mata Pelajaran' : subject
+  );
+  const targetLevel = level ? normalizeEducationLevel(level) : null;
+
+  return (
+    list.find((item) => {
+      const sameSubject =
+        normalizeSubjectKey(item.subject) === targetSubjectKey;
+      const sameLevel =
+        !targetLevel || normalizeEducationLevel(item.level) === targetLevel;
+      return sameSubject && sameLevel;
+    }) ?? null
+  );
 }
 
 export async function createActiveSessionDoc(
